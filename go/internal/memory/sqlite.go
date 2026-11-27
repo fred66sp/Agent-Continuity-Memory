@@ -26,6 +26,9 @@ type sqliteStore struct {
 	path string
 	// commit is a test seam for the unknown-commit path; nil commits normally.
 	commit func(*sql.Tx) error
+	// beforeBatch is a test seam to interleave another writer before the batch
+	// transaction starts; nil does nothing.
+	beforeBatch func()
 }
 
 // call runs one memory operation. A failed operation becomes an *Error with the
@@ -274,6 +277,10 @@ type batchItem struct {
 	Path    string          `json:"path"`
 	Data    json.RawMessage `json:"data"`
 	IfMatch string          `json:"if_match"`
+	// Where and Message are used by assert_absent: the batch fails with
+	// E_CONSTRAINT when a row matches Where.
+	Where   []string `json:"where"`
+	Message string   `json:"message"`
 }
 
 // batch applies every operation in one IMMEDIATE transaction: either all of
@@ -286,6 +293,11 @@ func (s sqliteStore) batch(ctx context.Context, db *sql.DB, args []string) (json
 	var items []batchItem
 	if err := json.Unmarshal(data, &items); err != nil {
 		return nil, errorf(codeUsage, "el lote no es un array JSON: %v", err)
+	}
+	// The seam runs before the transaction starts, so a test can insert a
+	// competing row and prove the batch assertions see it.
+	if s.beforeBatch != nil {
+		s.beforeBatch()
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -305,6 +317,15 @@ func (s sqliteStore) batch(ctx context.Context, db *sql.DB, args []string) (json
 		columns, err := tableColumns(ctx, tx, table)
 		if err != nil {
 			return nil, err
+		}
+		if item.Op == "assert_absent" {
+			if key != "" {
+				return nil, errorf(codeUsage, "assert_absent necesita una tabla, no una fila")
+			}
+			if err := assertAbsent(ctx, tx, table, columns, item); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		fields, err := decodeObject(item.Data)
 		if err != nil {
@@ -345,6 +366,34 @@ func (s sqliteStore) batch(ctx context.Context, db *sql.DB, args []string) (json
 func commitUnknown(err error) error {
 	return errorf(codeCommitUnknown,
 		"el resultado de la transacción es desconocido: %v; relee la base antes de reintentar", err)
+}
+
+// assertAbsent fails the batch when any row matches the item filters. It runs
+// on the batch transaction, so the check and the following writes are atomic.
+func assertAbsent(ctx context.Context, q queryer, table string, columns []column,
+	item batchItem) error {
+	conditions, params, err := whereClause(item.Where, columns)
+	if err != nil {
+		return err
+	}
+	if len(conditions) == 0 {
+		return errorf(codeUsage, "assert_absent sin --where")
+	}
+	query := "SELECT 1 FROM " + quoteIdent(table) + " WHERE " +
+		strings.Join(conditions, " AND ") + " LIMIT 1"
+	var present int
+	err = q.QueryRowContext(ctx, query, params...).Scan(&present)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return classify(err, "comprobar "+table)
+	}
+	message := item.Message
+	if message == "" {
+		message = "la condición de ausencia del lote no se cumple"
+	}
+	return errorf(codeConstraint, "%s", message)
 }
 
 // mutationArgs reads PATH and --data, plus --if-match when the caller passes it.

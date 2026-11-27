@@ -21,15 +21,16 @@ DB-AI y pasó a acceder a SQLite directamente. La referencia normativa del
 `content_hash` que produjo los goldens se conserva en
 [tools/content-hash.py](tools/content-hash.py).
 
-## Interfaz: `start`, `aif` y `--version`
+## Interfaz: `start`, `aif`, `doctor` y `--version`
 
 El binario es un módulo Go independiente en [go/](go/): AIF 0.2 como biblioteca
-nativa y SQLite como único almacén. Tiene tres comandos y ninguna otra
+nativa y SQLite como único almacén. Tiene cuatro comandos y ninguna otra
 superficie: no hay formularios, ni `submit`, ni comandos convencionales.
 
 ```text
 acm start [--goal G] [--session S]   abre o restaura la sesión y devuelve el contexto
 acm aif                              sirve una petición AIF 0.2 por la entrada estándar
+acm doctor [--json]                  diagnostica la memoria sin modificarla
 acm --version                        muestra la versión
 ```
 
@@ -68,7 +69,7 @@ identificador. La identidad sale de `--session` o de `OPENCODE_SESSION_ID`.
 
 Sirve el perfil CLI de AIF 0.2: lee **una** petición de `stdin`, escribe **un**
 objeto JSON en `stdout` y deja los diagnósticos en `stderr`. Sin `operation`
-responde el discovery; con `operation` sirve una de las diez operaciones de
+responde el discovery; con `operation` sirve una de las operaciones de
 memoria. La sesión es un miembro opcional de `input` (`session`); si falta, se
 usa `OPENCODE_SESSION_ID`.
 
@@ -79,15 +80,41 @@ JSON
 {"aif":"0.2","operation":"learning","result":"executed","outcome":{"result":"created","session":"ses-123"}}
 ```
 
-Las diez operaciones son `decision`, `learning`, `discovery`, `bugfix`,
-`pattern`, `architecture`, `preference`, `recall`, `checkpoint` y `close`. Cada
-tipo de recuerdo tiene su operación, así que el condicional de `decision` —tema y
-motivo obligatorios— vive en la operación, no en un hook. La respuesta de
-escritura es mínima: `result` (`created`, `consolidated`, `existing` o `closed`)
-y `session`; `checkpoint` y `ended_at` cuando aplican. Los detalles internos
-(`id`, `content_hash`, `duplicate_count`) no salen de la herramienta.
+Las trece operaciones son `decision`, `learning`, `discovery`, `bugfix`,
+`pattern`, `architecture`, `preference`, `recall`, `checkpoint`, `close`,
+`inspect`, `correct` y `deactivate`. Cada tipo de recuerdo tiene su operación,
+así que el condicional de `decision` —tema y motivo obligatorios— vive en la
+operación, no en un hook. Las operaciones originales de escritura devuelven
+`result` y `session`, además de `checkpoint` y `ended_at` cuando aplican.
 
-`echo '{"aif":"0.2"}' | acm aif` devuelve el discovery con las diez operaciones,
+`inspect` es la consulta administrativa: lee sesiones por estado e
+identificador, recuerdos, decisiones, preferencias, checkpoints (con su
+historial por sesión) y el historial de certeza de un recuerdo
+(`resource=confidence_history` con su `id`) sin abrir una sesión ACM. Los listados
+se paginan con `limit` (20 por defecto, 200 máximo), `after` y el `next` de la
+respuesta. `correct` tiene dos caminos: un cambio **solo de `confidence`**
+actualiza la fila en sitio y añade el cambio al historial en la misma
+transacción, sin copia; un cambio de contenido inserta la copia nueva y conserva
+la anterior como `superseded`, con su misma sesión, agente y fuente.
+`deactivate` desactiva un recuerdo o una preferencia, o revoca una decisión, sin
+borrar la fila. Re-registrar el contenido exacto de un recuerdo o una preferencia
+retirados se rechaza en vez de simular una consolidación. Una sesión anterior se
+puede identificar con `inspect` y regularizar con `close`, siempre que se pase su
+`session` explícita.
+
+Una sesión previa se regulariza sin abrir otra sesión y sin tocar SQLite: `inspect`
+la localiza y `close` la cierra con su identificador. La base de prueba queda con
+las mismas sesiones, ahora cerradas.
+
+```console
+$ echo '{"aif":"0.2","operation":"inspect","input":{"resource":"sessions","status":"open"}}' | acm aif
+{"aif":"0.2","operation":"inspect","result":"executed","outcome":{"resource":"sessions","count":1,"items":[{"id":"legacy-a", ...
+
+$ echo '{"aif":"0.2","operation":"close","input":{"session":"legacy-a","summary":"cierre de una sesión anterior"}}' | acm aif
+{"aif":"0.2","operation":"close","result":"executed","outcome":{"result":"closed","session":"legacy-a", ...
+```
+
+`echo '{"aif":"0.2"}' | acm aif` devuelve el discovery con las trece operaciones,
 sin `result`. Los códigos de salida son los del perfil CLI de AIF: `0` para
 `executed` y discovery, `2` para `input_needed` e `invalid`, `3` para
 `unknown_operation`, `unsupported_version` y `malformed_request`, `4` para
@@ -117,6 +144,36 @@ solo se usa si la persona manifestó la preferencia expresamente; una preferenci
 inferida por el agente se registra como `agent`. Una preferencia nueva de la
 misma clave sustituye a la activa en el mismo `batch`.
 
+### `acm doctor`
+
+Diagnostica la base de memoria sin modificarla. Abre
+`<ACM_HOME o directorio actual>/.agent-memory/memory.db` en solo lectura (`mode=ro`
+y `query_only`), comprueba `PRAGMA quick_check`, la compatibilidad del esquema v1
+—tablas, columnas, claves foráneas, unicidad de los hashes y `schema_version` en
+`meta`—, `PRAGMA foreign_key_check`, los recuentos de entidades y las sesiones
+abiertas. El historial de certeza es opcional en bases v1 anteriores. Una base ausente, ilegible o
+incompatible se informa como incidencia: `doctor` no crea, repara ni migra nada.
+
+Una sesión abierta es estado útil, no una anomalía: se lista aparte y no impide
+que el informe sea sano. Los códigos de salida son `0` sin incidencias, `4` con
+incidencias y `2` por uso incorrecto. Con `--json` responde un sobre
+`{"ok":true,"command":"doctor","data":…}`; las incidencias son datos, no un fallo
+del comando.
+
+```console
+$ acm doctor
+Base: /proyecto/.agent-memory/memory.db
+Acceso: ok (solo lectura)
+Integridad: ok (quick_check)
+Esquema: compatible (schema_version 1)
+Integridad referencial: ok
+Entidades: sesiones=2 observaciones=0 checkpoints=0 preferencias=0
+Sesiones abiertas: 1
+  - legacy-a (opencode) 2026-11-27T20:32:06Z: sesión previa A
+Incidencias: ninguna
+Estado: sano
+```
+
 ## Instalación
 
 Compila el ejecutable desde el commit o el tag que apruebes y enlázalo como
@@ -126,7 +183,7 @@ Compila el ejecutable desde el commit o el tag que apruebes y enlázalo como
 cd go
 go build -ldflags "-X main.commit=<commit>" -o acm ./cmd/acm
 ln -sf "$(pwd)/acm" ~/.local/bin/acm
-acm --version   # acm 0.1.0 (<commit>)
+acm --version   # acm 0.2.0 (<commit>)
 ```
 
 Requisitos: Go 1.27 para compilar; `sqlite3` para `init.sh` (no lo necesita el
@@ -148,6 +205,12 @@ recuerdos. La base `.agent-memory/memory.db` se versiona o no según decida el
 proyecto anfitrión; por defecto está excluida, y este repositorio la excluye con
 el resto del directorio (decidido 2026-11-23). No tiene copia automática: la
 copia es del operador.
+
+Para habilitar el historial de cambios de certeza en una base v1 anterior, el
+operador puede ejecutar explícitamente `bash init.sh --migrate` con `ACM_HOME`
+apuntando al proyecto. La migración es aditiva y conserva las filas existentes;
+sin ella, el resto de operaciones sigue disponible, pero no se puede corregir
+solo la certeza con historial.
 
 ## Escenarios y pruebas
 
@@ -211,8 +274,8 @@ más tokens que la vía convencional.
 - El fichero SQLite no es una frontera de seguridad: un proceso con acceso al
   fichero lo puede escribir sin pasar por el CLI. La separación real exige
   permisos del sistema operativo.
-- El esquema no tiene migrador automático. `schema_version` habilita migraciones
-  manuales y revisadas; las bases existentes se conservan sin cambios de DDL.
+- El esquema no tiene migrador automático. Las bases existentes solo cambian su
+  DDL mediante una migración manual y revisada.
 
 ## Qué quedó retirado
 

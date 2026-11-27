@@ -1,6 +1,6 @@
 # Agent Continuity Memory (ACM) — Technical Design
 
-**Versión:** 0.1.0 · **Estado:** vigente · **Fecha:** 2026-11-19 · **Última revisión:** 2026-11-27 · **Requisitos:** [PRD.md](PRD.md) v0.1.0
+**Versión:** 0.2.0 · **Estado:** vigente · **Fecha:** 2026-11-19 · **Última revisión:** 2026-11-27 · **Requisitos:** [PRD.md](PRD.md) v0.2.0
 **Persistencia:** SQLite directo desde Go (`modernc.org/sqlite`), sin servicio externo.
 **Histórico:** hasta el 2026-11-27 ACM se componía sobre la CLI DB-AI v0.2.0; esa capa se retiró y las garantías que aportaba están reimplementadas en `go/internal/memory` (ADR-001).
 
@@ -127,8 +127,11 @@ Es la única superficie de conocimiento general. Incluye descubrimientos, patron
 - `rationale` es obligatorio y no vacío para `kind = 'decision'`; `alternatives` y `consequences` son opcionales.
 - `topic_key` es obligatorio para `kind = 'decision'` y sigue la convención `familia/descripcion` en minúsculas y kebab-case, con dos niveles como máximo.
 - `confidence` expresa el grado de certeza; `status` expresa el ciclo de vida. No se mezclan.
+- Un cambio **solo de `confidence`** actualiza en sitio la fila y añade una fila de historial; no crea copia ni cambia el `content_hash`. Un cambio de contenido sí inserta una copia y marca la anterior `superseded`, como en §17.
 - `duplicate_count` y `last_seen_at` registran repeticiones exactas detectadas; `content_hash` es la clave de deduplicación.
 - `origin_ref` es una referencia opcional a la evidencia (documento, ruta relativa, identificador de tarea). No sustituye a la procedencia estructurada.
+
+`observation_confidence_history` conserva cada cambio de certeza. `agent_id`, `source` y `session_id` describen al **corrector**: como `correct` no abre sesión, `session_id` es nullable y no se inventa. `origin_agent_id`, `origin_source` y `origin_session_id` conservan la procedencia del **recuerdo corregido**. La tabla es aditiva y opcional: una base v1 sin ella sigue operando, `inspect` responde que falta el historial y la corrección solo de `confidence` exige `bash init.sh --migrate`; las demás operaciones no cambian.
 
 ### 4.5 `checkpoints`
 
@@ -150,6 +153,7 @@ Preferencias operativas del proyecto por clave: `pref_key`, `value`, `rationale`
 | `ix_observations_session` | `session_id`, `created_at` | historial de una sesión |
 | `ix_observations_kind_status` | `kind`, `status`, `created_at` | decisiones y descubrimientos activos |
 | `ix_observations_topic` | `topic_key`, `status` | decisión activa por tema |
+| `ix_confidence_history_observation` | `observation_id`, `changed_at` | historial de certeza de un recuerdo |
 | `ix_checkpoints_session` | `session_id`, `created_at` | checkpoints de una sesión |
 | `ix_checkpoints_status` | `status`, `created_at` | checkpoint activo |
 | `ix_preferences_key` | `pref_key`, `status` | preferencia activa por clave |
@@ -218,6 +222,30 @@ CREATE TABLE observations (
 CREATE INDEX ix_observations_session ON observations (session_id, created_at);
 CREATE INDEX ix_observations_kind_status ON observations (kind, status, created_at);
 CREATE INDEX ix_observations_topic ON observations (topic_key, status);
+
+-- Historial de cambios de certeza. Tabla aditiva compatible con v1: el doctor
+-- acepta tablas extra y `init.sh --migrate` la añade o la actualiza en una base
+-- existente. `agent_id`, `source` y `session_id` describen al corrector; su
+-- sesión es nullable porque `correct` no abre ninguna. `origin_*` conserva la
+-- procedencia del recuerdo.
+CREATE TABLE observation_confidence_history (
+  id                TEXT NOT NULL PRIMARY KEY,
+  observation_id    TEXT NOT NULL REFERENCES observations(id),
+  old_confidence    TEXT NOT NULL CHECK (old_confidence IN ('confirmed','inference','hypothesis','proposal','unknown')),
+  new_confidence    TEXT NOT NULL CHECK (new_confidence IN ('confirmed','inference','hypothesis','proposal','unknown')),
+  content_hash      TEXT NOT NULL CHECK (content_hash LIKE 'sha256:%'),
+  agent_id          TEXT NOT NULL,
+  source            TEXT NOT NULL CHECK (source IN ('agent','human','import')),
+  session_id        TEXT REFERENCES sessions(id),
+  origin_agent_id   TEXT NOT NULL,
+  origin_source     TEXT NOT NULL CHECK (origin_source IN ('agent','human','import')),
+  origin_session_id TEXT NOT NULL REFERENCES sessions(id),
+  changed_at        TEXT NOT NULL,
+  CHECK (old_confidence <> new_confidence)
+);
+
+CREATE INDEX ix_confidence_history_observation
+  ON observation_confidence_history (observation_id, changed_at);
 
 CREATE TABLE checkpoints (
   id              TEXT NOT NULL PRIMARY KEY,
@@ -753,7 +781,7 @@ las convenciones ni los flujos de §1–§16.
 | Pieza | Responsabilidad | No aporta |
 |---|---|---|
 | `go/cmd/acm` | cableado de la CLI, parseo de `start`, lectura de `stdin` y mapeo de resultado a código de salida | reglas de memoria |
-| `go/internal/aifops` | las diez operaciones AIF 0.2 y la clasificación de errores del núcleo | persistencia |
+| `go/internal/aifops` | las trece operaciones AIF 0.2 y la clasificación de errores del núcleo | persistencia |
 | `go/internal/memory` | sesiones, observaciones, checkpoints, preferencias, continuidad, recall, `content_hash`, UUIDv7 y acceso SQLite directo | presentación |
 | biblioteca AIF 0.2 | envelope, discovery, validación de campos y `Response` determinista | semántica de memoria |
 | `modernc.org/sqlite` | controlador SQLite en Go puro; conexión `rw`, `BEGIN IMMEDIATE` y `busy_timeout` | esquema y reglas de ACM |
@@ -768,10 +796,37 @@ de terceros del módulo son la biblioteca AIF, `modernc.org/sqlite` y
 - `acm start [--goal G] [--session S]`: Markdown de continuidad con las mismas
   secciones y el mismo formato que el adaptador Python.
 - `acm aif`: una petición AIF 0.2 por `stdin`, un objeto JSON por `stdout`.
-  Discovery más diez operaciones: `decision`, `learning`, `discovery`, `bugfix`,
-  `pattern`, `architecture`, `preference`, `recall`, `checkpoint` y `close`. La
-  sesión es un miembro opcional de `input`; si falta, se usa
-  `OPENCODE_SESSION_ID`.
+  Discovery más trece operaciones: `decision`, `learning`, `discovery`, `bugfix`,
+  `pattern`, `architecture`, `preference`, `recall`, `checkpoint`, `close`,
+  `inspect`, `correct` y `deactivate`. La sesión es un miembro opcional de
+  `input`; si falta, se usa `OPENCODE_SESSION_ID`.
+- `inspect` es de solo lectura y no abre sesión: lista sesiones por estado y las
+  consulta por identificador, lista y consulta recuerdos, decisiones,
+  preferencias y checkpoints, inspecciona el historial de checkpoints de una
+  sesión y consulta `confidence_history` por `id` de observación. Sus recursos y
+  filtros son un conjunto cerrado; no hay consulta SQL ni CRUD genérico. Los
+  listados se paginan con `limit` (20 por defecto, 200 máximo), el cursor `after`
+  y la señal `next`; el orden por recencia y `id` se conserva.
+- `correct` distingue dos casos. Un cambio **solo de `confidence`** actualiza la
+  fila en sitio y añade el cambio a `observation_confidence_history` en el mismo
+  lote, sin copia y sin alterar el `content_hash`; exige que la tabla exista. Un
+  cambio de contenido inserta la copia corregida y marca la anterior como
+  `superseded` con su enlace en el mismo lote; la copia conserva la sesión, el
+  agente y la fuente de la fila corregida, de modo que la administración no crea
+  sesiones artificiales ni falsea la procedencia. `deactivate` cambia el estado a
+  `obsolete` sin borrar la fila. Re-registrar el contenido exacto de un recuerdo
+  o una preferencia retirados devuelve `denied` en vez de una consolidación sin
+  fila activa.
+- `acm doctor [--json]`: diagnóstico de solo lectura de la base del proyecto.
+  Abre `memory.db` con `mode=ro` y `query_only`, ejecuta `PRAGMA quick_check`,
+  comprueba tablas, columnas, `schema_version` del esquema v1, las relaciones
+  foráneas esperadas y las columnas `UNIQUE(content_hash)`; después cuenta
+  entidades y lista las sesiones abiertas. `observation_confidence_history` es
+  aditiva: su ausencia no invalida la base, y una base v1 sigue operando. No crea,
+  repara ni migra: una base ausente, ilegible o incompatible se informa como
+  incidencia. Una sesión abierta no es una incidencia. Sale con `0` sin
+  incidencias, `4` con incidencias y `2` por uso incorrecto; `--json` devuelve
+  `{"ok":true,"command":"doctor","data":…}` y las incidencias son datos.
 - `acm --version`.
 
 No existen `submit`, `remember`, `search`, formularios ni marcadores: la capa de
@@ -800,11 +855,37 @@ anterior para sus errores (`E_USAGE` 2, `E_NOT_FOUND` 3, `E_CONSTRAINT` 6,
 | Búsqueda con casefold | `foldText`: casefold de `x/text`, NFD y sin marcas combinantes; relajación por términos significativos | `TestRecallFoldingAndRelaxation` |
 | UUIDv7 ordenable | `newID`: 48 bits de milisegundos, versión 7, variante 10 y 62 bits aleatorios | `TestUUIDv7Shape` |
 | Continuidad idéntica | `Start`, `Continuity` y `checkpointMarkdown` producen el Markdown compacto documentado en el README | `TestStartOpensAndRestores`, `TestStartMarkdown` |
+| Consulta administrativa sin sesión | `inspect` lee con `find` y nunca resuelve `OPENCODE_SESSION_ID`; sus recursos y filtros son un conjunto cerrado | `TestAdminInspectSessions`, `TestInspectAndRegularizePriorSessions` |
+| Listados recorribles | `inspect` lee una página con `limit+1`, ordena por recencia e `id` y devuelve `next`; `after` repite la página siguiente con el mismo orden | `TestAdminPaginationOver200`, `TestInspectPaginationOverAIF` |
+| Corrección de contenido | `ReplaceObservation` y `ReplaceDecision` hacen `touch` de la copia y `write` de la anterior a `superseded` en un solo `batch`; la copia conserva sesión, agente y fuente | `TestAdminReplaceObservation`, `TestAdminReplaceDecision`, `TestAdminCorrectionPreservesProvenance` |
+| Corrección solo de certeza | `correctConfidence` escribe `confidence` y hace `touch` de `observation_confidence_history` en un solo `batch`; el `id` y el `content_hash` no cambian | `TestAdminCorrectConfidenceChange`, `TestAdminConfidenceRollback` |
+| Procedencia del corrector y del original | el historial guarda al corrector (`agent_id`, `source`, `session_id` nulo) y el origen del recuerdo (`origin_agent_id`, `origin_source`, `origin_session_id`) | `TestAdminConfidenceProvenance` |
+| Historial ausente en v1 | una base sin `observation_confidence_history` opera; `inspect confidence_history` lo declara y un cambio solo de certeza devuelve `E_CONSTRAINT` con `--migrate` | `TestAdminConfidenceMigrationV1` |
+| Migración manual y explícita | `init.sh --migrate` valida versión 1, integridad y claves foráneas antes de crear o reconstruir la tabla; es idempotente y no toca una base corrupta o de versión desconocida | `TestInitMigrateRebuildsOldProvenance`, `TestInitMigrateRejectsMalformedHistory`, `TestInitMigrateRejectsForeignKeyError`, `TestInitMigrateCorruptKeepsFile`, `TestInitMigrateRejectsUnknownVersion` |
+| Desactivación sin borrado | `deactivateRow` cambia `status` a `obsolete` con ETag; no hay `DELETE` y una fila `superseded` se rechaza | `TestAdminDeactivate` |
+| Re-registro de contenido retirado | `consolidate` y `SetPreference` responden `E_CONSTRAINT` si el hash coincide con una fila `obsolete` o `superseded`, en vez de consolidar sin fila activa | `TestAdminRetiredContentIsNotReactivated` |
+| Decisiones sin fugas de tipo | `GetDecision` verifica `kind = 'decision'`; un recuerdo consultado como decisión es `E_NOT_FOUND` | `TestAdminDecisionKind` |
+| Regularización de sesiones previas | `inspect` localiza las sesiones abiertas y `close` las cierra con su `session` explícita, sin sesión artificial ni SQLite | `TestInspectAndRegularizePriorSessions` |
+| Diagnóstico sin escritura | `Doctor` abre con `mode=ro` y `query_only`; `quick_check` y `foreign_key_check`; una base ausente no se crea y una corrupta no se modifica | `TestDoctorHealthyReport`, `TestDoctorMissingDatabaseDoesNotCreate`, `TestDoctorCorruptDatabaseIsReportedAndPreserved` |
+| Diagnóstico de FK y unicidad | `Doctor` verifica las relaciones foráneas esperadas y `UNIQUE(content_hash)` de observaciones, checkpoints y preferencias; el historial de certeza no es obligatorio | `TestDoctorDetectsMissingForeignKeys`, `TestDoctorDetectsMissingContentHashUnique` |
+| Incidencias como datos | `acm doctor` mantiene `ok:true`, separa las sesiones abiertas del informe y reserva el código de salida para el veredicto (`0` sano, `4` con incidencias, `2` uso) | `TestDoctorHealthy`, `TestDoctorUsage`, `TestDoctorIncompatibleSchema` |
 
 ### 17.4 Límites declarados
 
 - `recall` mantiene el corte de 1 000 observaciones activas y la ausencia de
   paginación de §10; no se añaden embeddings ni ranking.
+- La administración no expone SQL ni CRUD genérico: `inspect` acepta un conjunto
+  cerrado de recursos y filtros, y sus listados se recorren con `limit` (20 por
+  defecto, 200 máximo), `after` y `next`. No hay borrado: una fila desactivada o
+  sustituida conserva su contenido y su enlace.
+- `doctor` diagnostica, no repara ni migra: una base incompatible o corrupta
+  queda como está y el informe lo declara. La reparación es una intervención
+  manual autorizada.
+- `init.sh --migrate` es la única vía de migración del historial de certeza y se
+  ejecuta a mano: exige versión 1, integridad y claves foráneas correctas antes
+  de crear o reconstruir la tabla. No se ejecuta sola y no toca las demás tablas.
+  Una base v1 sin migrar sigue operando, salvo la corrección que cambia solo
+  `confidence`.
 - El perfil AIF es un contrato publicado: este módulo solo aporta las
   `Operation`s y el perfil CLI; no duplica ni reinterpreta la especificación
   canónica de AIF.

@@ -1,6 +1,6 @@
 # Agent Continuity Memory (ACM) — PRD
 
-**Versión:** 0.1.0 · **Estado:** vigente · **Fecha:** 2026-11-19 · **Última revisión:** 2026-11-27 · **Diseño técnico:** [DESIGN.md](DESIGN.md)
+**Versión:** 0.2.0 · **Estado:** vigente · **Fecha:** 2026-11-19 · **Última revisión:** 2026-11-27 · **Diseño técnico:** [DESIGN.md](DESIGN.md)
 **Base:** SQLite local con acceso directo desde Go (`modernc.org/sqlite`). Histórico: hasta el 2026-11-27 se componía sobre la CLI DB-AI v0.2.0 (ADR-001).
 
 ## 1. Metadatos
@@ -9,7 +9,7 @@
 |---|---|
 | Nombre | Agent Continuity Memory (ACM) |
 | Tipo | producto autónomo: CLI Go con AIF 0.2 integrado y SQLite local |
-| Versión | 0.1.0 |
+| Versión | 0.2.0 |
 | Estado | en revisión: pasa a revisión del PO con métricas medidas (§18); decisiones §14 aplicadas |
 | Propietario | PO del proyecto |
 | Fecha | 2026-11-19 |
@@ -123,6 +123,13 @@ Las líneas base están medidas. M-ACM-01 a M-ACM-04 proceden de [evidence-bench
 - Ejemplo funcional y evidencias de validación (ACM-03 y ACM-05).
 - Garantías deterministas del módulo Go: `BEGIN IMMEDIATE`, `busy_timeout` de 5 s, ETag de contenido, lote transaccional y errores clasificados.
 - Procedencia declarada por fila: agente, sesión, fuente y marcas temporales.
+- Administración por la propia interfaz de ACM: `inspect` consulta sesiones y
+  conocimiento; `correct` corrige recuerdos y decisiones; `deactivate` los retira
+  junto con preferencias. `close` regulariza sesiones anteriores sin abrir sesiones
+  artificiales ni acceder directamente a SQLite.
+- Diagnóstico de solo lectura con `acm doctor`: accesibilidad, integridad,
+  compatibilidad de esquema, integridad referencial, recuentos y sesiones abiertas,
+  sin reparación ni migración automática.
 
 ### 8.2 Out of scope
 
@@ -138,6 +145,8 @@ Las líneas base están medidas. M-ACM-01 a M-ACM-04 proceden de [evidence-bench
 | Resolución automática de conflictos por LLM | ACM no depende de proveedores LLM; la reconciliación es una convención del proyecto |
 | Sincronización remota o copia de seguridad automática | la base es local; la copia es responsabilidad del operador |
 | Captura automática de cada evento | la captura es deliberada y consolidada; no es un registro de actividad |
+| SQL arbitrario o CRUD genérico sobre la base | la administración usa un conjunto cerrado de recursos y filtros; el fichero no es una API |
+| Reparación o migración automática de la base | `doctor` solo diagnostica; la reparación y la migración son intervenciones manuales autorizadas |
 | Migraciones automáticas de esquema | `schema_version` habilita migraciones manuales y revisadas |
 
 ## 9. Épicas, capacidades y user stories
@@ -183,6 +192,13 @@ Las líneas base están medidas. M-ACM-01 a M-ACM-04 proceden de [evidence-bench
   - Trazabilidad: O-ACM-05; personas agente y PO; FR-ACM-06, FR-ACM-09 y FR-ACM-10.
   - Prioridad: media-alta, porque varios agentes pueden compartir la base.
   - Criterios: §10 FR-ACM-06, FR-ACM-09 y FR-ACM-10.
+
+### Épica E-ACM-07: Administración y diagnóstico
+
+- Como operador, quiero identificar y regularizar sesiones anteriores y diagnosticar la base con ACM, para mantener la memoria sin abrir sesiones artificiales ni tocar SQLite directamente.
+  - Trazabilidad: O-ACM-04 y O-ACM-05; personas operador y agente; FR-ACM-11 y FR-ACM-12.
+  - Prioridad: alta, porque una base heredada debe poder ordenarse y verificarse con el propio producto.
+  - Criterios: §10 FR-ACM-11 y FR-ACM-12.
 
 ## 10. Requisitos funcionales observables
 
@@ -312,6 +328,39 @@ Las líneas base están medidas. M-ACM-01 a M-ACM-04 proceden de [evidence-bench
 
 **Trazabilidad:** E-ACM-06, O-ACM-03 y O-ACM-05; personas agente y PO; DESIGN §4.1 y §5, D-ACM-06 y D-ACM-12.
 
+### FR-ACM-11 — Administración e identificación de sesiones
+
+**Requisito:** ACM permite identificar y regularizar sesiones anteriores, consultar conocimiento y corregir o retirar filas usando exclusivamente su propia interfaz, sin abrir sesiones artificiales ni acceder directamente a SQLite.
+
+**Criterios de aceptación:**
+
+- Dada una base con sesiones abiertas y sin `OPENCODE_SESSION_ID`, cuando se ejecuta `inspect` con `resource=sessions` y `status=open`, entonces devuelve esas sesiones y no crea ninguna sesión nueva.
+- Dado el identificador de una sesión anterior, cuando se ejecuta `close` con su `session` explícita, entonces la sesión pasa a cerrada con su resumen y el número total de sesiones no cambia.
+- Dado un recuerdo o una decisión activos, cuando `correct` cambia el contenido, entonces la copia conserva sesión, agente y fuente, y la anterior queda `superseded` con su enlace en la misma transacción.
+- Dado un cambio solo de certeza, `correct` actualiza la certeza y conserva el valor anterior y la procedencia en el historial dentro de la misma transacción. `inspect` permite consultar ese historial.
+- Dada una base v1 anterior sin historial de certeza, las operaciones anteriores siguen disponibles; para habilitar esa corrección, el operador ejecuta explícitamente `init.sh --migrate`.
+- Dado un recuerdo, una preferencia o una decisión, cuando se retira con `deactivate`, entonces queda `obsolete` y la fila no se borra.
+- Dados listados con más filas que el límite, cuando se recorren con `limit`, `after` y `next`, entonces no se repiten ni se omiten filas y se respeta el máximo de 200.
+- Dado un contenido exacto ya retirado, cuando se intenta registrar de nuevo, entonces se rechaza en vez de simular una consolidación sin fila activa.
+
+**Trazabilidad:** E-ACM-07, O-ACM-04 y O-ACM-05; personas operador y agente; DESIGN §17.2 y §17.3.
+
+### FR-ACM-12 — Diagnóstico de la base
+
+**Requisito:** ACM diagnostica su base sin modificarla, informando accesibilidad, integridad, compatibilidad de esquema, integridad referencial, recuentos y sesiones abiertas; una sesión abierta es estado útil, no una anomalía.
+
+**Criterios de aceptación:**
+
+- Dada una base sana, cuando se ejecuta `acm doctor`, entonces sale con `0` e informa `quick_check` correcto, esquema compatible y ninguna incidencia.
+- Dada una base ausente, cuando se ejecuta `acm doctor`, entonces informa `database_missing`, sale con `4` y no crea el fichero.
+- Dada una base corrupta o con el esquema incompleto, cuando se ejecuta `acm doctor`, entonces lo declara como incidencia, sale con `4` y no modifica el fichero.
+- Dada una base sin claves foráneas esenciales o sin unicidad del hash de contenido, `doctor` declara el esquema incompatible.
+- Dada una sesión abierta, cuando se ejecuta `acm doctor`, entonces aparece enumerada y el informe sigue siendo sano.
+- Dado `--json`, cuando se ejecuta `acm doctor --json`, entonces responde un sobre `{"ok":true,"command":"doctor","data":…}` con las incidencias como datos.
+- Dado un uso incorrecto, cuando se ejecuta `acm doctor` con argumentos no admitidos, entonces sale con `2`.
+
+**Trazabilidad:** E-ACM-07, O-ACM-05; personas operador y agente; DESIGN §17.2, §17.3 y §17.4.
+
 ## 11. Requisitos no funcionales
 
 | ID | Requisito | Motivo | Verificación |
@@ -415,6 +464,8 @@ Condiciones que obligan a revisar este PRD: cambio del esquema o de las garantí
 | El CLI `acm` y el bootstrap existen y se ejecutaron | hecho | repositorio | `init.sh`, `go/` y `scenarios/evidence/` | la implementación Python existió y se retiró el 2026-11-27; el binario Go es la única implementación |
 | Una base por proyecto y UUIDv7 | decisión aprobada | PO, encargo tk-18 | §16 | el registro canónico está en el tablero |
 | SQLite directo es la persistencia vigente | decisión aprobada | PO, 2026-11-27 (ADR-001) | §16 | procedencia: decisión tk-86 del tablero de db-ai |
+| La administración identifica y regulariza sesiones previas sin sesión artificial ni SQLite | hecho | código y pruebas | `go/internal/aifops/admin.go`, `go/internal/memory/admin.go`; DESIGN §17 | ejemplos sobre bases de prueba; no se probó sobre una base de producción |
+| `acm doctor` diagnostica sin escribir | hecho | código, pruebas y ejecución observada sobre una base de prueba | `go/internal/memory/doctor.go`, `go/cmd/acm/main.go`; DESIGN §17 | no se probó la reparación porque no existe |
 | No se guardan conversaciones completas por defecto | decisión aprobada | PO, encargo tk-18 | §8.2 y §16 | el CLI debe demostrar que cumple |
 
 ### Límites de la verificación
@@ -430,7 +481,8 @@ Condiciones que obligan a revisar este PRD: cambio del esquema o de las garantí
 
 ```text
 Estado de preparación: VIGENTE
-Documento entregado: PRD completo; líneas base medidas y veredictos de M-ACM-01 a M-ACM-05 en §7 y §17
+Documento entregado: PRD completo; líneas base medidas y veredictos de M-ACM-01 a M-ACM-05 en §7 y §17; administración y diagnóstico en FR-ACM-11 y FR-ACM-12
+Versión preparada: 0.2.0 con administración AIF y `acm doctor`; la publicación e instalación requieren autorización del PO
 Fuentes inventariadas: §1.1
 Afirmaciones críticas y trazabilidad: §17
 Contradicciones y UNKNOWN: sin UNKNOWN vivos en las métricas; la magnitud del problema de continuidad no se midió con entrevistas

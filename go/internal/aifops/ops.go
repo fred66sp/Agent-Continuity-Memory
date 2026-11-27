@@ -40,7 +40,9 @@ const (
 // Confidences is the closed set of the schema.
 var Confidences = []string{"confirmed", "inference", "hypothesis", "proposal", "unknown"}
 
-// New builds the ten operations of the memory over one project.
+// New builds the thirteen operations of the memory over one project: ten
+// captures and queries plus the three administrative ones, inspect, correct and
+// deactivate.
 func New(ctx context.Context, store *memory.Store) *interaction.Executor {
 	return &interaction.Executor{Operations: []*interaction.Operation{
 		decisionOperation(ctx, store),
@@ -58,6 +60,9 @@ func New(ctx context.Context, store *memory.Store) *interaction.Executor {
 		recallOperation(ctx, store),
 		checkpointOperation(ctx, store),
 		closeOperation(ctx, store),
+		inspectOperation(ctx, store),
+		correctOperation(ctx, store),
+		deactivateOperation(ctx, store),
 	}}
 }
 

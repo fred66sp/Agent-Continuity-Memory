@@ -176,10 +176,11 @@ fi
 # Caso 8: discovery AIF sin operation.
 out=$(printf '%s' '{"aif":"0.2"}' | "$acm_bin" aif 2>&1); rc=$?
 ops=$(printf '%s' "$out" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["operations"]))' 2>/dev/null)
-if [ "$rc" -eq 0 ] && [ "$ops" = "10" ] && ! printf '%s' "$out" | grep -Fq '"result"'; then
-  ok "acm aif discovery enumera 10 operaciones y sale 0"
+core=$(printf '%s' "$out" | python3 -c 'import json,sys; ids={o["id"] for o in json.load(sys.stdin)["operations"]}; print("yes" if {"decision","learning","discovery","bugfix","pattern","architecture","preference","recall","checkpoint","close"} <= ids else "no")' 2>/dev/null)
+if [ "$rc" -eq 0 ] && [ "$ops" -ge 10 ] 2>/dev/null && [ "$core" = "yes" ] && ! printf '%s' "$out" | grep -Fq '"result"'; then
+  ok "acm aif discovery enumera las operaciones base y sale 0 ($ops)"
 else
-  ko "acm aif discovery enumera 10 operaciones y sale 0" "rc=$rc ops=$ops salida: $out"
+  ko "acm aif discovery enumera las operaciones base y sale 0" "rc=$rc ops=$ops core=$core salida: $out"
 fi
 
 # Caso 9: input_needed cuando falta un dato obligatorio del formulario.

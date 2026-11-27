@@ -63,6 +63,30 @@ CREATE INDEX ix_observations_session ON observations (session_id, created_at);
 CREATE INDEX ix_observations_kind_status ON observations (kind, status, created_at);
 CREATE INDEX ix_observations_topic ON observations (topic_key, status);
 
+-- Historial de cambios de certeza. Tabla aditiva compatible con v1: el doctor
+-- acepta tablas extra y `init.sh --migrate` la añade o la actualiza en una base
+-- existente. `agent_id`, `source` y `session_id` describen al corrector; su
+-- sesión es nullable porque `correct` no abre ninguna. `origin_*` conserva la
+-- procedencia del recuerdo.
+CREATE TABLE observation_confidence_history (
+  id                TEXT NOT NULL PRIMARY KEY,
+  observation_id    TEXT NOT NULL REFERENCES observations(id),
+  old_confidence    TEXT NOT NULL CHECK (old_confidence IN ('confirmed','inference','hypothesis','proposal','unknown')),
+  new_confidence    TEXT NOT NULL CHECK (new_confidence IN ('confirmed','inference','hypothesis','proposal','unknown')),
+  content_hash      TEXT NOT NULL CHECK (content_hash LIKE 'sha256:%'),
+  agent_id          TEXT NOT NULL,
+  source            TEXT NOT NULL CHECK (source IN ('agent','human','import')),
+  session_id        TEXT REFERENCES sessions(id),
+  origin_agent_id   TEXT NOT NULL,
+  origin_source     TEXT NOT NULL CHECK (origin_source IN ('agent','human','import')),
+  origin_session_id TEXT NOT NULL REFERENCES sessions(id),
+  changed_at        TEXT NOT NULL,
+  CHECK (old_confidence <> new_confidence)
+);
+
+CREATE INDEX ix_confidence_history_observation
+  ON observation_confidence_history (observation_id, changed_at);
+
 CREATE TABLE checkpoints (
   id              TEXT NOT NULL PRIMARY KEY,
   session_id      TEXT NOT NULL REFERENCES sessions(id),

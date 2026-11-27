@@ -284,10 +284,18 @@ func valuesID(row Row) string {
 }
 
 // consolidate adds one repetition; on E_CONFLICT it rereads the row and
-// retries, at most three times, as the Python adapter did.
+// retries, at most three times, as the Python adapter did. A retired row
+// (obsolete or superseded) refuses the consolidation: reporting success there
+// would leave no active memory.
 func (s *Store) consolidate(ctx context.Context, id string, row Row, timestamp string) (string, error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		values := row.Values()
+		switch status := values["status"]; status {
+		case "obsolete", "superseded":
+			return "", errorf(codeConstraint,
+				"el contenido ya existe en la fila %s, que está %s; no se reactiva: "+
+					"captura una variante con contexto nuevo", values["id"], status)
+		}
 		count, err := strconv.Atoi(values["duplicate_count"])
 		if err != nil {
 			return "", errorf(codeInternal, "duplicate_count ilegible: %v", err)
@@ -348,7 +356,7 @@ func (s *Store) SetPreference(ctx context.Context, session, key, value,
 		return "", err
 	}
 	if len(found) > 0 {
-		return "existing", nil
+		return existingPreference(found[0])
 	}
 
 	timestamp := s.now()
@@ -394,9 +402,22 @@ func (s *Store) SetPreference(ctx context.Context, session, key, value,
 		if len(found) == 0 {
 			return "", batchErr
 		}
-		return "existing", nil
+		return existingPreference(found[0])
 	}
 	return "created", nil
+}
+
+// existingPreference keeps a repeated active preference as existing and refuses
+// a retired one, so a repeated retired value is not a false success.
+func existingPreference(row Row) (string, error) {
+	values := row.Values()
+	switch status := values["status"]; status {
+	case "obsolete", "superseded":
+		return "", errorf(codeConstraint,
+			"la preferencia con ese contenido existe (%s) y está %s; no se reactiva: "+
+				"usa un valor distinto", values["id"], status)
+	}
+	return "existing", nil
 }
 
 // nullable turns an empty optional text into a JSON null, as the Python

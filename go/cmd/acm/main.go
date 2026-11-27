@@ -1,6 +1,6 @@
 // Command acm is the ACM memory CLI: it opens or restores a session with its
-// continuity Markdown and serves the AIF 0.2 operations over a local SQLite
-// database.
+// continuity Markdown, serves the AIF 0.2 operations over a local SQLite
+// database and diagnoses that database without modifying it.
 package main
 
 import (
@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/fred66sp/agent-continuity-memory/internal/aifops"
@@ -22,7 +23,7 @@ import (
 // version carries the module version; the ldflags -X at deploy time add the
 // source commit so `acm --version` traces the exact build.
 var (
-	version = "0.1.0"
+	version = "0.2.0"
 	commit  = "dev"
 )
 
@@ -31,10 +32,12 @@ const usageText = `acm — memoria de continuidad sobre SQLite
 Uso:
   acm start [--goal G] [--session S]   abre o restaura la sesión y muestra el contexto
   acm aif                              sirve una petición AIF 0.2 por la entrada estándar
+  acm doctor [--json]                  diagnostica la memoria sin modificarla
   acm --version                        muestra la versión
 
 Identidad: --session o OPENCODE_SESSION_ID. Base: ACM_HOME/.agent-memory/memory.db
 (o el directorio actual). Agente: ACM_AGENT_ID (opencode).
+doctor sale 0 si no hay incidencias y 4 si las hay; nunca crea ni repara la base.
 `
 
 // startExitCodes is the code the old adapter gave each contract error. It is
@@ -74,6 +77,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			return 2
 		}
 		return runAIF(ctx, stdin, stdout, stderr, getenv)
+	case "doctor":
+		return runDoctor(ctx, args[1:], stdout, stderr, getenv)
 	default:
 		fmt.Fprintf(stderr, "acm: comando desconocido %q\n", args[0])
 		fmt.Fprint(stderr, usageText)
@@ -171,6 +176,133 @@ func exitCodeOf(response *interaction.Response) int {
 		return 1
 	default:
 		return 3
+	}
+}
+
+// runDoctor renders the read-only diagnosis. Incidents are data, not a failed
+// command, so the JSON envelope stays ok:true and the exit code carries the
+// verdict: 0 healthy, 4 with incidents.
+func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer,
+	getenv func(string) string) int {
+	flags := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	asJSON := flags.Bool("json", false, "salida JSON")
+	if err := flags.Parse(args); err != nil {
+		fmt.Fprintf(stderr, "acm doctor: %v\n", err)
+		return 2
+	}
+	if flags.NArg() > 0 {
+		fmt.Fprintf(stderr, "acm doctor: no admite argumentos posicionales\n")
+		return 2
+	}
+	report := memory.Doctor(ctx, getenv)
+	if *asJSON {
+		err := writeJSON(stdout, struct {
+			OK      bool                `json:"ok"`
+			Command string              `json:"command"`
+			Data    memory.DoctorReport `json:"data"`
+		}{true, "doctor", report})
+		if err != nil {
+			if errors.Is(err, syscall.EPIPE) {
+				return 0
+			}
+			fmt.Fprintf(stderr, "acm: no se pudo escribir la respuesta: %v\n", err)
+			return 1
+		}
+	} else {
+		printDoctor(stdout, report)
+	}
+	if ctx.Err() != nil {
+		return 3
+	}
+	if !report.Healthy {
+		return 4
+	}
+	return 0
+}
+
+// printDoctor renders the same typed report as stable, ordered text.
+func printDoctor(w io.Writer, report memory.DoctorReport) {
+	fmt.Fprintf(w, "Base: %s\n", report.Path)
+	switch report.Access {
+	case "ok":
+		fmt.Fprintln(w, "Acceso: ok (solo lectura)")
+	case "missing":
+		fmt.Fprintln(w, "Acceso: no existe la base")
+	case "not_a_file":
+		fmt.Fprintln(w, "Acceso: el camino no es un fichero")
+	default:
+		fmt.Fprintln(w, "Acceso: no se pudo abrir la base")
+	}
+	fmt.Fprintf(w, "Integridad: %s\n", doctorStatus(report.Integrity,
+		"ok (quick_check)", "fallida", "no comprobada"))
+	if report.Schema.Compatible {
+		if report.Schema.Version == "" {
+			fmt.Fprintln(w, "Esquema: compatible")
+		} else {
+			fmt.Fprintf(w, "Esquema: compatible (schema_version %s)\n",
+				report.Schema.Version)
+		}
+	} else if report.Accessible {
+		if report.Schema.Version == "" {
+			fmt.Fprintln(w, "Esquema: incompatible")
+		} else {
+			fmt.Fprintf(w, "Esquema: incompatible (schema_version %s)\n",
+				report.Schema.Version)
+		}
+	} else {
+		fmt.Fprintln(w, "Esquema: no comprobado")
+	}
+	fmt.Fprintf(w, "Integridad referencial: %s\n", doctorStatus(report.ForeignKeys,
+		"ok", "con violaciones", "no comprobada"))
+	if report.Statistics.Available {
+		fmt.Fprintf(w, "Entidades: sesiones=%d observaciones=%d checkpoints=%d preferencias=%d\n",
+			report.Statistics.Sessions, report.Statistics.Observations,
+			report.Statistics.Checkpoints, report.Statistics.Preferences)
+	} else if report.Accessible {
+		fmt.Fprintf(w, "Entidades: sesiones=%d observaciones=%d checkpoints=%d preferencias=%d (parcial)\n",
+			report.Statistics.Sessions, report.Statistics.Observations,
+			report.Statistics.Checkpoints, report.Statistics.Preferences)
+	} else {
+		fmt.Fprintln(w, "Entidades: no disponible")
+	}
+	fmt.Fprintf(w, "Sesiones abiertas: %d\n", len(report.OpenSessions))
+	for _, session := range report.OpenSessions {
+		fmt.Fprintf(w, "  - %s (%s) %s", session.ID, session.AgentID, session.StartedAt)
+		if session.Goal != "" {
+			fmt.Fprintf(w, ": %s", session.Goal)
+		}
+		fmt.Fprintln(w)
+	}
+	if len(report.Incidents) == 0 {
+		fmt.Fprintln(w, "Incidencias: ninguna")
+	} else {
+		fmt.Fprintf(w, "Incidencias: %d\n", len(report.Incidents))
+		for _, incident := range report.Incidents {
+			fmt.Fprintf(w, "  - %s: %s", incident.Code, incident.Message)
+			if len(incident.Details) > 0 {
+				fmt.Fprintf(w, " (%s)", strings.Join(incident.Details, "; "))
+			}
+			fmt.Fprintln(w)
+		}
+	}
+	if report.Healthy {
+		fmt.Fprintln(w, "Estado: sano")
+	} else {
+		fmt.Fprintln(w, "Estado: con incidencias")
+	}
+}
+
+func doctorStatus(value, ok, bad, skipped string) string {
+	switch value {
+	case "ok":
+		return ok
+	case "skipped":
+		return skipped
+	case "unavailable":
+		return "no disponible"
+	default:
+		return bad
 	}
 }
 

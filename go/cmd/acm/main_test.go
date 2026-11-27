@@ -142,7 +142,7 @@ func TestDiscovery(t *testing.T) {
 		t.Fatalf("discovery exit: %d", code)
 	}
 	operations, ok := response["operations"].([]any)
-	if !ok || len(operations) != 10 {
+	if !ok || len(operations) == 0 {
 		t.Fatalf("discovery operations: %v", response["operations"])
 	}
 	if _, hasResult := response["result"]; hasResult {
@@ -154,7 +154,8 @@ func TestDiscovery(t *testing.T) {
 		ids[info["id"].(string)] = true
 	}
 	for _, want := range []string{"decision", "learning", "discovery", "bugfix",
-		"pattern", "architecture", "preference", "recall", "checkpoint", "close"} {
+		"pattern", "architecture", "preference", "recall", "checkpoint", "close",
+		"inspect", "correct", "deactivate"} {
 		if !ids[want] {
 			t.Errorf("discovery misses operation %q: %v", want, ids)
 		}
@@ -251,6 +252,153 @@ func TestMissingSessionFailsWithUsage(t *testing.T) {
 	}
 	if response["code"] != "E_USAGE" {
 		t.Errorf("missing session code: %v", response["code"])
+	}
+}
+
+func (b *base) doctor(t *testing.T) (map[string]any, int) {
+	t.Helper()
+	stdout, stderr, code := b.run(t, "", "doctor", "--json")
+	var response struct {
+		OK      bool           `json:"ok"`
+		Command string         `json:"command"`
+		Data    map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &response); err != nil {
+		t.Fatalf("doctor answer is not JSON: %v\nstdout: %s\nstderr: %s",
+			err, stdout, stderr)
+	}
+	if !response.OK || response.Command != "doctor" {
+		t.Fatalf("doctor envelope: %+v", response)
+	}
+	return response.Data, code
+}
+
+func TestDoctorHealthy(t *testing.T) {
+	base := newBase(t)
+	if _, stderr, code := base.run(t, "", "start", "--session", "doctor-open",
+		"--goal", "revisar la base"); code != 0 {
+		t.Fatalf("start: code=%d stderr=%s", code, stderr)
+	}
+	data, code := base.doctor(t)
+	if code != 0 {
+		t.Fatalf("doctor: code=%d data=%v", code, data)
+	}
+	if data["healthy"] != true || data["accessible"] != true {
+		t.Errorf("healthy report: %v", data)
+	}
+	if data["integrity"] != "ok" || data["foreign_keys"] != "ok" {
+		t.Errorf("integrity: %v", data)
+	}
+	schema := data["schema"].(map[string]any)
+	if schema["compatible"] != true || schema["version"] != "1" {
+		t.Errorf("schema: %+v", schema)
+	}
+	stats := data["statistics"].(map[string]any)
+	if stats["available"] != true || stats["sessions"] != float64(1) {
+		t.Errorf("statistics: %+v", stats)
+	}
+	sessions := data["open_sessions"].([]any)
+	if len(sessions) != 1 {
+		t.Fatalf("open sessions: %v", sessions)
+	}
+	if sessions[0].(map[string]any)["id"] != "doctor-open" {
+		t.Errorf("open session: %v", sessions[0])
+	}
+	if incidents := data["incidents"].([]any); len(incidents) != 0 {
+		t.Errorf("open session must not be an incident: %v", incidents)
+	}
+
+	stdout, stderr, code := base.run(t, "", "doctor")
+	if code != 0 {
+		t.Fatalf("doctor text: code=%d stderr=%s", code, stderr)
+	}
+	for _, want := range []string{"Acceso: ok (solo lectura)", "Integridad: ok",
+		"Sesiones abiertas: 1", "Incidencias: ninguna", "Estado: sano"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("doctor text misses %q:\n%s", want, stdout)
+		}
+	}
+}
+
+func TestDoctorMissingDatabaseDoesNotCreate(t *testing.T) {
+	base := newBase(t)
+	if err := os.Remove(base.db); err != nil {
+		t.Fatalf("remove db: %v", err)
+	}
+	data, code := base.doctor(t)
+	if code != 4 {
+		t.Fatalf("missing database: code=%d data=%v", code, data)
+	}
+	if data["accessible"] != false || data["healthy"] != false {
+		t.Errorf("missing database report: %v", data)
+	}
+	incidents := data["incidents"].([]any)
+	if len(incidents) != 1 ||
+		incidents[0].(map[string]any)["code"] != "database_missing" {
+		t.Errorf("missing database incidents: %v", incidents)
+	}
+	if _, err := os.Stat(base.db); !os.IsNotExist(err) {
+		t.Errorf("doctor created the database: %v", err)
+	}
+}
+
+func TestDoctorCorruptDatabase(t *testing.T) {
+	base := newBase(t)
+	original := []byte("this is not a SQLite database")
+	if err := os.WriteFile(base.db, original, 0o644); err != nil {
+		t.Fatalf("corrupt db: %v", err)
+	}
+	data, code := base.doctor(t)
+	if code != 4 {
+		t.Fatalf("corrupt database: code=%d data=%v", code, data)
+	}
+	incidents := data["incidents"].([]any)
+	if len(incidents) == 0 {
+		t.Errorf("corrupt database without incidents: %v", data)
+	}
+	after, err := os.ReadFile(base.db)
+	if err != nil || !bytes.Equal(after, original) {
+		t.Errorf("doctor modified the database: err=%v got=%q", err, after)
+	}
+}
+
+func TestDoctorIncompatibleSchema(t *testing.T) {
+	base := newBase(t)
+	if output, err := exec.Command("sqlite3", base.db,
+		"DROP TABLE preferences;").CombinedOutput(); err != nil {
+		t.Fatalf("drop table: %v\n%s", err, output)
+	}
+	data, code := base.doctor(t)
+	if code != 4 {
+		t.Fatalf("incompatible schema: code=%d data=%v", code, data)
+	}
+	schema := data["schema"].(map[string]any)
+	if schema["compatible"] != false {
+		t.Errorf("schema compatible: %+v", schema)
+	}
+	stats := data["statistics"].(map[string]any)
+	if stats["available"] != false {
+		t.Errorf("statistics available: %+v", stats)
+	}
+	found := false
+	for _, entry := range data["incidents"].([]any) {
+		incident := entry.(map[string]any)
+		if incident["code"] == "schema_missing_table" &&
+			strings.Contains(incident["message"].(string), "preferences") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("missing preferences incident: %v", data["incidents"])
+	}
+}
+
+func TestDoctorUsage(t *testing.T) {
+	base := newBase(t)
+	for _, args := range [][]string{{"doctor", "--unknown"}, {"doctor", "extra"}} {
+		if _, stderr, code := base.run(t, "", args...); code != 2 {
+			t.Errorf("%v: code=%d stderr=%s", args, code, stderr)
+		}
 	}
 }
 

@@ -4,6 +4,7 @@
 #
 #   bash init.sh                 # memoria vacía: esquema + metadatos del proyecto
 #   bash init.sh --demo          # añade los datos ficticios de seed.sql
+#   bash init.sh --migrate       # añade el historial de certeza a una base existente
 #   ACM_HOME=/ruta bash init.sh  # otra raíz (la memoria vive en $ACM_HOME/.agent-memory)
 #   ACM_ALIAS=memtest bash init.sh
 #
@@ -22,13 +23,20 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || exit 1
 acm_home=${ACM_HOME:-$script_dir}
 alias_name=${ACM_ALIAS:-mem}
 demo=0
+migrate=0
 
 for arg in "$@"; do
   case "$arg" in
     --demo) demo=1 ;;
-    *) printf "init.sh: argumento no reconocido '%s' (usa --demo)\n" "$arg" >&2; exit 1 ;;
+    --migrate) migrate=1 ;;
+    *) printf "init.sh: argumento no reconocido '%s' (usa --demo o --migrate)\n" "$arg" >&2; exit 1 ;;
   esac
 done
+
+if [ "$demo" -eq 1 ] && [ "$migrate" -eq 1 ]; then
+  echo "init.sh: --demo y --migrate no se combinan" >&2
+  exit 1
+fi
 
 case "$alias_name" in
   *[!A-Za-z0-9_-]* | '') echo "init.sh: ACM_ALIAS '$alias_name' no cumple [A-Za-z0-9_-]+" >&2; exit 1 ;;
@@ -42,6 +50,101 @@ fail() { printf 'init.sh: %s\n' "$*" >&2; exit 1; }
 note() { printf '%s\n' "$*"; }
 # Espera a que un escritor concurrente suelte el lock antes de leer.
 sql() { sqlite3 -cmd '.timeout 5000' "$@"; }
+
+# DDL canónico del historial de certeza. La copia de schema.sql es la fuente;
+# esta variable se usa al crear la tabla y al reconstruir la forma antigua.
+confidence_history_ddl=$(cat <<'SQL'
+CREATE TABLE observation_confidence_history (
+  id                TEXT NOT NULL PRIMARY KEY,
+  observation_id    TEXT NOT NULL REFERENCES observations(id),
+  old_confidence    TEXT NOT NULL CHECK (old_confidence IN ('confirmed','inference','hypothesis','proposal','unknown')),
+  new_confidence    TEXT NOT NULL CHECK (new_confidence IN ('confirmed','inference','hypothesis','proposal','unknown')),
+  content_hash      TEXT NOT NULL CHECK (content_hash LIKE 'sha256:%'),
+  agent_id          TEXT NOT NULL,
+  source            TEXT NOT NULL CHECK (source IN ('agent','human','import')),
+  session_id        TEXT REFERENCES sessions(id),
+  origin_agent_id   TEXT NOT NULL,
+  origin_source     TEXT NOT NULL CHECK (origin_source IN ('agent','human','import')),
+  origin_session_id TEXT NOT NULL REFERENCES sessions(id),
+  changed_at        TEXT NOT NULL,
+  CHECK (old_confidence <> new_confidence)
+);
+SQL
+)
+
+# Forma de la tabla de historial: absent, old (v1 previa), new o malformed.
+confidence_history_shape() {
+  local target=$1 present signature
+  present=$(sqlite3 -cmd '.timeout 5000' "$target" \
+    "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='observation_confidence_history';") \
+    || return 1
+  if [ "$present" -eq 0 ]; then
+    echo absent
+    return 0
+  fi
+  signature=$(sqlite3 -cmd '.timeout 5000' "$target" \
+    "SELECT group_concat(name || ':' || \"notnull\", ',') FROM
+       (SELECT name, \"notnull\" FROM pragma_table_info('observation_confidence_history') ORDER BY cid);") \
+    || return 1
+  case "$signature" in
+    "id:1,observation_id:1,old_confidence:1,new_confidence:1,content_hash:1,agent_id:1,source:1,session_id:1,changed_at:1")
+      echo old ;;
+    "id:1,observation_id:1,old_confidence:1,new_confidence:1,content_hash:1,agent_id:1,source:1,session_id:0,origin_agent_id:1,origin_source:1,origin_session_id:1,changed_at:1")
+      echo new ;;
+    *) echo malformed ;;
+  esac
+}
+
+# Añade o reconstruye el historial de certeza. La validación de integridad,
+# versión y claves foráneas ocurre antes, fuera de esta función. La forma
+# antigua se reconstruye para separar corrector y procedencia sin perder filas.
+migrate_confidence() {
+  local target=$1 shape old_table
+  shape=$(confidence_history_shape "$target") || return 1
+  case "$shape" in
+    new)
+      return 0
+      ;;
+    malformed)
+      return 1
+      ;;
+    absent)
+      sqlite3 -bail -cmd '.timeout 5000' "$target" <<SQL
+PRAGMA foreign_keys = ON;
+BEGIN;
+$confidence_history_ddl
+CREATE INDEX IF NOT EXISTS ix_confidence_history_observation
+  ON observation_confidence_history (observation_id, changed_at);
+COMMIT;
+SQL
+      ;;
+    old)
+      old_table="observation_confidence_history_old_$$"
+      sqlite3 -bail -cmd '.timeout 5000' "$target" <<SQL
+PRAGMA foreign_keys = ON;
+BEGIN;
+ALTER TABLE observation_confidence_history RENAME TO $old_table;
+$confidence_history_ddl
+INSERT INTO observation_confidence_history
+  (id, observation_id, old_confidence, new_confidence, content_hash,
+   agent_id, source, session_id,
+   origin_agent_id, origin_source, origin_session_id, changed_at)
+SELECT h.id, h.observation_id, h.old_confidence, h.new_confidence, h.content_hash,
+       h.agent_id, h.source, NULL,
+       o.agent_id, o.source, o.session_id, h.changed_at
+FROM $old_table h
+JOIN observations o ON o.id = h.observation_id;
+DROP TABLE $old_table;
+CREATE INDEX IF NOT EXISTS ix_confidence_history_observation
+  ON observation_confidence_history (observation_id, changed_at);
+COMMIT;
+SQL
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
 
 command -v sqlite3 >/dev/null 2>&1 || fail "falta sqlite3 en PATH"
 [ -f "$schema" ] || fail "no existe $schema"
@@ -79,6 +182,9 @@ db="$memory_dir/memory.db"
 # (menos de 5 tablas) se rechaza con error claro: completarla a ciegas puede
 # dejar filas de meta falsas o un esquema incoherente.
 if [ ! -f "$db" ]; then
+  if [ "$migrate" -eq 1 ]; then
+    fail "no existe la memoria en $db; ejecuta bash init.sh para crearla y después --migrate"
+  fi
   now=$(date -u +%Y-%m-%dT%H:%M:%SZ) || fail "no se pudo obtener la fecha UTC"
   ids=()
   for _ in 1 2 3 4; do
@@ -143,6 +249,23 @@ else
     fail "base parcial en $db ($tables de 5 tablas); init.sh no repara bases parciales: elimínala o recupérala antes de reintentar"
   fi
   note "esquema: presente ($tables de 5 tablas); recuerdos intactos"
+  if [ "$migrate" -eq 1 ]; then
+    version=$(sql "$db" "SELECT value FROM meta WHERE name='schema_version';") \
+      || fail "no se pudo leer schema_version de $db"
+    [ "$version" = "1" ] \
+      || fail "schema_version '$version' no compatible con --migrate; se espera 1"
+    integrity=$(sql "$db" "PRAGMA integrity_check;") \
+      || fail "no se pudo comprobar la integridad de $db"
+    [ "$integrity" = "ok" ] \
+      || fail "integridad de $db: $integrity; no se modifica"
+    foreign=$(sql "$db" "PRAGMA foreign_key_check;") \
+      || fail "no se pudieron comprobar las claves foráneas de $db"
+    [ -z "$foreign" ] \
+      || fail "claves foráneas incoherentes en $db; no se modifica"
+    migrate_confidence "$db" \
+      || fail "la migración del historial de certeza falló; la base no se modificó"
+    note "migración: historial de cambios de certeza aplicado"
+  fi
 fi
 
 # --- Verificación ------------------------------------------------------------
@@ -160,5 +283,26 @@ integrity=$(sql "$db" "PRAGMA integrity_check;") \
   || fail "integrity_check falló en $db"
 [ "$integrity" = "ok" ] || fail "integrity_check devolvió: $integrity"
 note "verificación: 5 tablas, project_key presente e integrity_check ok"
+
+history=$(sql "$db" \
+  "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='observation_confidence_history';") \
+  || fail "no se pudo leer el historial de certeza de $db"
+if [ "$history" -eq 1 ]; then
+  note "historial de certeza: presente"
+elif [ "$migrate" -eq 1 ]; then
+  fail "la migración del historial de certeza no creó la tabla"
+fi
+
+if [ "$migrate" -eq 1 ]; then
+  shape=$(confidence_history_shape "$db") \
+    || fail "no se pudo comprobar la forma del historial de certeza"
+  [ "$shape" = "new" ] \
+    || fail "la migración dejó el historial en forma '$shape'; se esperaba new"
+  foreign=$(sql "$db" "PRAGMA foreign_key_check;") \
+    || fail "no se pudieron comprobar las claves foráneas tras la migración"
+  [ -z "$foreign" ] \
+    || fail "claves foráneas incoherentes tras la migración; revisa $db"
+  note "verificación de migración: forma del historial y claves foráneas ok"
+fi
 
 printf 'listo: memoria de ACM en %s (alias %s)\n' "$db" "$alias_name"

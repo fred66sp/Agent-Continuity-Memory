@@ -7,6 +7,45 @@ y este proyecto se adhiere al [Versionado Semántico](https://semver.org/lang/es
 
 ## [No publicado]
 
+### Preparado para 0.2.0
+
+Sin fecha de publicación: la versión y su instalación quedan sujetas a la
+autorización del PO.
+
+#### Añadido
+
+- `acm doctor [--json]`: diagnóstico de solo lectura de
+  `<ACM_HOME o directorio actual>/.agent-memory/memory.db` con `quick_check`,
+  compatibilidad del esquema v1, `foreign_key_check`, recuentos de entidades y
+  sesiones abiertas. No crea, repara ni migra; una sesión abierta no es una
+  incidencia. Sale con `0` sin incidencias, `4` con incidencias y `2` por uso.
+- Operaciones AIF de administración `inspect`, `correct` y `deactivate`, que no
+  abren sesión: consultan sesiones, recuerdos, decisiones, preferencias y
+  checkpoints; los cambios de contenido conservan la fila anterior como
+  `superseded` y su procedencia; y las desactivaciones pasan a `obsolete` sin
+  borrar.
+- Historial transaccional de cambios de certeza, consultable con `inspect` y
+  habilitado en bases v1 anteriores mediante `init.sh --migrate` explícito.
+- Paginación de los listados con `limit` (20 por defecto, 200 máximo), `after` y
+  `next`, con orden estable por recencia e identificador.
+- Regularización de sesiones anteriores: `inspect` las localiza y `close` las
+  cierra con su `session` explícita, sin crear sesiones artificiales ni acceder
+  directamente a SQLite.
+- Pruebas de `doctor`, de la administración, de la paginación, de la procedencia
+  conservada y de la regularización de sesiones previas.
+
+#### Cambiado
+
+- El discovery de AIF 0.2 incluye `inspect`,
+  `correct` y `deactivate`.
+- La versión del módulo pasa a `0.2.0`.
+
+#### Corregido
+
+- Re-registrar el contenido exacto de un recuerdo o una preferencia retirados
+  devuelve `denied`/`E_CONSTRAINT` en vez de simular una consolidación sin fila
+  activa.
+
 ## [0.1.0] - 2026-11-27
 
 Primera versión del producto como proyecto independiente.
