@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "9ff51854-11be-4867-aa37-094a2e6a12dc",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/home/alfredo/PROJECTS/Agent-Continuity-Memory/docs/web/arquitectura.json",
+  "output": "/home/alfredo/PROJECTS/Agent-Continuity-Memory/docs/web/arquitectura.html",
+  "specification": {
+    "sha256": "f7cc0d4801a6b3239cdd99868a1f8692a4939bb4f6647a73a3ceb8b60f704c43",
+    "bytes": 7916
+  },
+  "artifact": {
+    "sha256": "15e6b5cebad9df5a9e030fe45fc43fa3dafe5cfc99d1637a2863a5bd279b98c9",
+    "bytes": 839891
+  }
+}

@@ -1,0 +1,60 @@
+# Agent Continuity Memory — ignore rules
+#
+# Cuatro capas: ruido de SO y editor, artefactos de compilación, estado local de
+# herramientas de IA y secretos. Los contratos (docs/) y el sistema de trabajo
+# (AGENTS.md, CHANGELOG.md, .tasks-ai versionado) se quedan versionados porque
+# son el producto.
+
+# --- Ruido de SO --------------------------------------------------------------
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+
+# --- Editor e IDE -------------------------------------------------------------
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# --- Compilación Go -----------------------------------------------------------
+# El binario acm y los artefactos de build no se versionan.
+bin/
+dist/
+*.test
+*.out
+
+# --- Estado local de herramientas de IA ---------------------------------------
+# Memoria ACM fuera de Git; todo acceso legítimo pasa por el CLI.
+.agent-memory/
+.atl/
+.codegraph/
+.engram/
+.impeccable/
+.pi/
+.playwright-cli/
+.skills/
+
+# --- Tablero tasks-ai ----------------------------------------------------------
+# El estado, el binario incrustado y la extensión quedan fuera; las instrucciones,
+# el contrato de etiquetas y los ajustes sí se versionan. En .run/ viven el estado
+# del orquestador y los registros de los servidores locales.
+.tasks-ai/tasks.db
+.tasks-ai/tasks.db-wal
+.tasks-ai/tasks.db-shm
+.tasks-ai/bin/
+.tasks-ai/extensions/
+.run/
+
+# --- Secretos y ficheros con claves -------------------------------------------
+*.pem
+*.key
+.env
+.env.*
+
+# --- Python -------------------------------------------------------------------
+__pycache__/
+*.pyc
+
+# binario compilado del CLI (despliegue local, no distribuido por el repo)
+go/acm

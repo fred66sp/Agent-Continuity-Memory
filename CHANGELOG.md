@@ -1,0 +1,50 @@
+# Changelog
+
+Todos los cambios notables de este proyecto se documentan en este fichero.
+
+El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/),
+y este proyecto se adhiere al [Versionado Semántico](https://semver.org/lang/es/).
+
+## [No publicado]
+
+## [0.1.0] - 2026-11-27
+
+Primera versión del producto como proyecto independiente.
+
+### Añadido
+
+- Proyecto propio `Agent-Continuity-Memory` con tablero de tareas, memoria ACM y
+  documentación de producto; el código pasa a ser un módulo Go independiente
+  (`github.com/fred66sp/agent-continuity-memory`).
+- Acceso directo a SQLite desde Go con `modernc.org/sqlite`: el binario abre el
+  fichero en modo `rw`, serializa las escrituras con `BEGIN IMMEDIATE`, aplica
+  `busy_timeout` de 5 s y activa las claves foráneas en cada conexión.
+- Garantías reimplementadas en el módulo: ETag de contenido calculado sobre la
+  fila, escritura condicionada por `if_match`, lote transaccional que revierte
+  completo y clasificación de errores `E_*` (`E_CONSTRAINT`, `E_CONFLICT`,
+  `E_COMMIT_UNKNOWN`, `E_BUSY`).
+- `init.sh` publica la base nueva con un enlace atómico; dos ejecuciones en
+  paralelo conservan la primera y un fallo no deja esquema parcial.
+- `Makefile` con `build`, `test`, `check`, `bench` e `init`.
+- ADR-001: persistencia SQLite directa sin DB-AI.
+
+### Cambiado
+
+- La instalación ya no exige la CLI DB-AI, su configuración ni un montaje por
+  proyecto: basta Go para compilar y `sqlite3` para `init.sh`.
+- El benchmark mide el guion de reanudación sobre SQLite directo, con el mismo
+  fixture determinista y los mismos objetivos M-ACM-01 a M-ACM-04.
+- La prosa de README, PRD y DESIGN describe la arquitectura vigente; las
+  carencias de DB-AI se conservan en DESIGN §14 marcadas como históricas.
+
+### Eliminado
+
+- Dependencia de la CLI DB-AI v0.2.0, el alias `mem`, la política de rutas y el
+  `flock` sobre `config.json` que solo servía para mezclar montajes.
+
+### Histórico
+
+- La implementación anterior vivió en `examples/agent-continuity` del
+  repositorio `database-virtual-filesystem` y se componía sobre DB-AI. Su
+  historial completo sigue en Git; este proyecto parte del árbol extraído y
+  desacoplado, sin copiar bases de datos ni configuración de consumidores.

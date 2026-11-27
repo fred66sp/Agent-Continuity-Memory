@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "28e251d7-8e4a-4d41-9a0a-bf48ca86a2b3",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "/home/alfredo/PROJECTS/Agent-Continuity-Memory/docs/web/flujo-de-trabajo.json",
+  "output": "/home/alfredo/PROJECTS/Agent-Continuity-Memory/docs/web/flujo-de-trabajo.html",
+  "specification": {
+    "sha256": "aea94646806f70d6ee9ac7570db0ded0b78fa98d83658b7128ea16d96cda3122",
+    "bytes": 10179
+  },
+  "artifact": {
+    "sha256": "68fbb80f882e58e33f2dd0a149416407614a15a4bf535f59be006c437783351b",
+    "bytes": 849607
+  }
+}
