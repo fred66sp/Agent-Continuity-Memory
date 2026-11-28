@@ -238,12 +238,15 @@ productores calculen igual: un golden que difiera es un bloqueo, no un ajuste.
 
 El benchmark usa un fixture determinista de más de 10 000 observaciones.
 `tests/benchmark.py` imita la capa de almacén en Python y no ejecuta el binario
-Go; las cifras publicadas de M-ACM-01 a M-ACM-04 son históricas, medidas con
-DB-AI.
+Go; sus cifras de M-ACM-01 a M-ACM-04 son la línea base histórica medida con
+DB-AI. `tests/benchmark-binary.py` mide lo mismo invocando el binario como
+proceso real, con copia del fixture por repetición; su informe es la medición
+vigente (`scenarios/evidence/evidence-benchmark-binary.md`).
 
 ```bash
 python3 tools/gen-fixture.py --db /tmp/acm/memory.db
 python3 tests/benchmark.py --reps 20
+python3 tests/benchmark-binary.py --reps 100
 ```
 
 ## Métricas

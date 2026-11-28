@@ -33,6 +33,11 @@ autorización del PO.
   directamente a SQLite.
 - Pruebas de `doctor`, de la administración, de la paginación, de la procedencia
   conservada y de la regularización de sesiones previas.
+- `tests/benchmark-binary.py`: mide M-ACM-01 a M-ACM-04 invocando el binario Go
+  como proceso real sobre el fixture de 10 240 observaciones, con el informe en
+  `scenarios/evidence/evidence-benchmark-binary.md`. Con sesión conocida se
+  superan los cuatro objetivos: 1 invocación, p95 29,86 ms, 973 tokens y 2
+  invocaciones por captura con verificación 10/10.
 
 #### Cambiado
 
