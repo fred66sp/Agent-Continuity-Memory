@@ -61,6 +61,16 @@ autorización del PO.
   las referencias a casos de suite inexistentes.
 - M-ACM-05 queda ratificada por el PO el 2026-11-28; la fecha anterior
   (2026-11-20) era incorrecta.
+- Crear una segunda decisión activa del mismo tema se rechaza con
+  `E_CONSTRAINT`: el esquema incorpora el índice único parcial
+  `ux_observations_active_decision` y la sustitución escribe la anterior como
+  `superseded` antes de insertar la nueva.
+- `recall` declara el corte de 1 000 observaciones activas con `"truncated":true`
+  y un mensaje que pide afinar la consulta, en vez de truncar en silencio.
+- El PRD alinea el identificador de sesión con el binario: es el nombre dado por
+  `--session` o `OPENCODE_SESSION_ID`, no un UUIDv7.
+- `init.sh --migrate` crea el índice de decisión y rechaza una base que ya tenga
+  temas con más de una decisión activa.
 
 ## [0.1.0] - 2026-11-27
 

@@ -10,7 +10,7 @@
 | Nombre | Agent Continuity Memory (ACM) |
 | Tipo | producto autónomo: CLI Go con AIF 0.2 integrado y SQLite local |
 | Versión | 0.2.0 |
-| Estado | vigente: veredictos en §7 y §17; brechas abiertas en §14 y §18 |
+| Estado | vigente: veredictos en §7 y §17; sin brechas abiertas entre requisito y código (§14 y §18) |
 | Propietario | PO del proyecto |
 | Fecha | 2026-11-19 |
 | Base funcional | SQLite 3 con `modernc.org/sqlite`; esquema v1 |
@@ -222,7 +222,7 @@ Las líneas base de M-ACM-01 a M-ACM-04 proceden de una medición histórica sob
 
 **Criterios de aceptación:**
 
-- Dado una memoria inicializada, cuando un agente inicia trabajo, entonces existe una fila de sesión con identificador UUIDv7, agente, objetivo, inicio y estado abierto.
+- Dado una memoria inicializada, cuando un agente inicia trabajo, entonces existe una fila de sesión cuyo identificador es el nombre dado por `--session` o `OPENCODE_SESSION_ID` (patrón `[A-Za-z0-9._-]{1,128}`), con agente, objetivo, inicio y estado abierto. UUIDv7 identifica observaciones, preferencias, checkpoints e historial de certeza, no la sesión.
 - Dado una sesión abierta, cuando se escribe una observación o un checkpoint, entonces la fila referencia esa sesión y la clave foránea lo exige.
 - Dado una sesión terminada, cuando se cierra, entonces el estado pasa a cerrado con fin y resumen; una sesión posterior puede recuperarla.
 - Dado una escritura de observación o checkpoint sin sesión registrada, cuando se intenta, entonces devuelve error de restricción y no crea la fila huérfana.
@@ -249,6 +249,8 @@ Las líneas base de M-ACM-01 a M-ACM-04 proceden de una medición histórica sob
 
 - Dado una decisión activa sobre un tema, cuando se registra una nueva decisión que la sustituye, entonces la anterior queda sustituida con referencia a la nueva y la nueva queda activa en una sola transacción.
 - Dado una decisión activa sobre un tema tras una consolidación verificada, cuando se consulta por tema y estado activo, entonces devuelve exactamente una fila.
+- Dado un tema con una decisión activa, cuando se crea otra decisión del mismo tema sin sustituir la anterior, entonces el almacén rechaza la segunda activa con `E_CONSTRAINT`; la garantía es del índice `ux_observations_active_decision`, también en la primera captura concurrente.
+- Dada una base sin el índice y con dos decisiones activas del mismo tema, cuando se ejecuta `init.sh --migrate`, entonces rechaza la base en vez de crear el índice.
 - Dado una decisión sin justificación, cuando se intenta insertar, entonces devuelve error de restricción y no se crea.
 - Dado una decisión sustituida, cuando se inspecciona, entonces su justificación y su referencia de sustitución siguen siendo recuperables.
 
@@ -285,7 +287,8 @@ Las líneas base de M-ACM-01 a M-ACM-04 proceden de una medición histórica sob
 **Criterios de aceptación:**
 
 - Dado una pregunta respondible por memoria, cuando se recupera, entonces se respetan los objetivos de invocaciones y bytes de M-ACM-01 y M-ACM-03.
-- Dado una tabla grande, cuando se busca, entonces se usan límites y cursores; no se exporta la tabla completa.
+- Dado una tabla grande, cuando se busca, entonces se usan límites y, en los listados, cursores; no se exporta la tabla completa.
+- Dado más de 1000 observaciones activas, cuando se ejecuta `recall`, entonces la respuesta incluye `"truncated":true` y el mensaje «hay más de 1000 observaciones activas; el resultado puede estar incompleto, afina la consulta», sin cursor ni paginación.
 - Dado un resultado de búsqueda, cuando se necesita detalle, entonces se lee la fila o el campo concreto después de localizarla.
 
 **Trazabilidad:** E-ACM-04, O-ACM-02; persona agente; DESIGN §10 y D-ACM-15.
@@ -368,7 +371,7 @@ Las líneas base de M-ACM-01 a M-ACM-04 proceden de una medición histórica sob
 | ID | Requisito | Motivo | Verificación |
 |---|---|---|---|
 | NFR-ACM-01 | Composición y minimalismo: sin motor de memoria, daemon, MCP, embeddings ni dependencia de proveedor LLM; SQLite y CLI Go con AIF | demuestra la composición y evita deuda | revisión de dependencias y del diff |
-| NFR-ACM-02 | Determinismo: orden y campos estables, identificadores UUIDv7, ETag y JSON versionado | un agente necesita resultados reproducibles y precondiciones fiables | repetición de consultas sobre fixture; pruebas de conflicto de ETag |
+| NFR-ACM-02 | Determinismo: orden y campos estables, identificadores UUIDv7 en las filas de conocimiento y el nombre dado en la sesión, ETag y JSON versionado | un agente necesita resultados reproducibles y precondiciones fiables | repetición de consultas sobre fixture; pruebas de conflicto de ETag |
 | NFR-ACM-03 | Privacidad y minimización: sin conversaciones, prompts, salidas de herramientas ni secretos; directorio de memoria fuera de Git por defecto, con opción del anfitrión de versionar solo la base | la memoria no debe convertirse en un registro bruto | inspección de fixture; `git check-ignore`; revisión de campos |
 | NFR-ACM-04 | Rendimiento y contexto: se respetan M-ACM-01 a M-ACM-04; límites acotados y cuerpos de texto contenidos | el contexto del agente es escaso y la búsqueda es lineal | arnés de ACM-05 con 10 000 filas; p95 y bytes observados |
 | NFR-ACM-05 | Persistencia directa: SQLite con `modernc.org/sqlite`, sin DDL en ejecución ni triggers, PK textual no nula y transacciones inmediatas | el contrato no depende de un servicio externo | pruebas de esquema, concurrencia y lote; suite en verde |
@@ -387,7 +390,7 @@ Las líneas base de M-ACM-01 a M-ACM-04 proceden de una medición histórica sob
 | Comando de versión | hecho observado | `acm --version` responde con la versión del módulo y el commit de compilación | hecho | no se puede confirmar la versión desplegada | `-ldflags` en la compilación; release sujeta a autorización del PO |
 | Engram como inspiración | decisión | Engram aporta vocabulario conceptual, no código que clonar | decisión | se desviaría el alcance hacia MCP o nube | revisión de fuentes; ACM no implementa MCP |
 | Memoria por proyecto | restricción aprobada | una base por proyecto, sin memoria global | decisión aprobada | se rompe el aislamiento | ruta `.agent-memory/memory.db`; `project_key` en `meta` |
-| UUIDv7 | restricción aprobada | cada fila de conocimiento usa UUIDv7 textual como PK; la sesión usa el nombre dado (brecha abierta en §14) | decisión aprobada | se pierde orden temporal y estabilidad de rutas | validación de esquema y generación por el productor |
+| UUIDv7 | restricción aprobada | cada fila de conocimiento usa UUIDv7 textual como PK; la sesión usa el nombre dado por `--session`/`OPENCODE_SESSION_ID` (decidido por el PO, 2026-11-28) | decisión aprobada | se pierde orden temporal y estabilidad de rutas | validación de esquema y generación por el productor |
 | Esquema v1 como contrato | restricción aprobada | ACM se apoya en el DDL de `schema.sql` | decisión aprobada | cambios incompatibles bloquean ACM | `schema_version` y migraciones manuales revisadas |
 
 ## 13. Riesgos y mitigaciones
@@ -399,7 +402,7 @@ Las líneas base de M-ACM-01 a M-ACM-04 proceden de una medición histórica sob
 | Convenciones ignoradas por el agente | captura ruidosa, supersesión incompleta, preferencias no consultadas | impacto alto | checklist de las convenciones, verificación posterior, validación ACM-05 | adaptador y QA |
 | El fichero no es frontera de seguridad | un proceso con acceso al fichero puede saltarse el CLI | impacto de seguridad | permisos de sistema operativo; limitación declarada | operador |
 | Evolución del esquema | filas incompatibles o consultas rotas | impacto alto | `schema_version`, migraciones aditivas, copia previa | ingeniería |
-| Supersesión mal ejecutada | dos decisiones activas o pérdida de la anterior | impacto medio | insertar y sustituir en un solo lote; verificar después; sin índices parciales | adaptador |
+| Supersesión mal ejecutada | dos decisiones activas o pérdida de la anterior | impacto medio | índice único parcial por `topic_key` en decisiones, la anterior a `superseded` antes de insertar, verificación posterior en checkpoints y preferencias | adaptador |
 | Contexto inflado por filas completas | reanudación cara en tokens | impacto medio-alto | límites, divulgación progresiva, tope de cuerpo; propuesta C-ACM-03 | adaptador |
 | Commit incierto reconciliado mal | duplicado o pérdida de escritura | impacto alto | leer por identificador antes de reintentar; nunca reintentar a ciegas | adaptador |
 | Reloj y orden UUIDv7 | recencia incorrecta por desfase | impacto bajo-medio | UTC, UUIDv7 monótono, ventanas acotadas; no depender solo del identificador | ingeniería |
@@ -417,9 +420,9 @@ Las líneas base de M-ACM-01 a M-ACM-04 proceden de una medición histórica sob
 | ¿Se necesita copia de seguridad o restauración en el alcance? | el directorio no está en Git | PO | **Decidido (PO, 2026-11-19): fuera de alcance.** Un `cp` del `.sqlite` es suficiente; no se añade nada al MVP |
 | ¿El bootstrap es un `schema.sql` con runbook o un paso del ejemplo ACM-03? | afecta reproducibilidad e instalación | PO | **Decidido (PO, 2026-11-19, revisa la decisión previa):** `init.sh` crea memoria limpia por defecto (esquema y metadatos del proyecto) y `--demo` añade el fixture de `seed.sql`; sobre una base existente no re-aplica el DDL ni toca los recuerdos |
 | ¿Qué guion de recuperación se mide para M-ACM-03? | determina el contexto de reanudación y la comparabilidad de la métrica | PO | **Decidido (PO, 2026-11-19): guion acotado** por `topic_key` de la tarea y `pref_key` aplicable (protocolos.md §1.4 y §3.6). Resultado: con `session_id` conocido, 1 444 tokens y SUPERADO; en frío, 9 058 tokens y FALLIDO por C-ACM-03; el objetivo de 2 000 tokens queda intacto |
-| ¿El `id` de sesión es UUIDv7 (FR-ACM-02) o el nombre dado? | el requisito exige UUIDv7 y el binario usa el nombre de `--session`/`OPENCODE_SESSION_ID`; requisito y código deben coincidir | PO e ingeniería | **Abierta:** decidir si se ajusta FR-ACM-02 o el código. Las observaciones, preferencias, checkpoints e historial sí usan UUIDv7 |
-| ¿«Una decisión activa por tema» (FR-ACM-04) es una restricción del almacén o una convención? | hoy es convención del proyecto, no una restricción de esquema; el requisito promete más de lo que el almacén garantiza | PO e ingeniería | **Abierta:** decidir si se añade la restricción al almacén o se degrada el requisito a convención |
-| ¿Cómo se informa del corte de `recall` en 1000 resultados (FR-ACM-03 y FR-ACM-07)? | el corte es silencioso y sin cursor: una página puede ocultar resultados sin señalarlo | PO e ingeniería | **Abierta:** decidir entre aviso explícito, cursor o ambos |
+| ¿El `id` de sesión es UUIDv7 (FR-ACM-02) o el nombre dado? | el requisito exigía UUIDv7 y el binario usa el nombre de `--session`/`OPENCODE_SESSION_ID`; requisito y código deben coincidir | PO e ingeniería | **Decidido (PO, 2026-11-28): el `id` de sesión es el nombre dado** por `--session` o `OPENCODE_SESSION_ID`, con el patrón `[A-Za-z0-9._-]{1,128}`; UUIDv7 identifica observaciones, preferencias, checkpoints e historial de certeza. Se ajusta FR-ACM-02, no el código |
+| ¿«Una decisión activa por tema» (FR-ACM-04) es una restricción del almacén o una convención? | la convención no garantizaba lo que el requisito promete | PO e ingeniería | **Decidido (PO, 2026-11-28): garantía del almacén** con el índice único parcial `ux_observations_active_decision` sobre `observations(topic_key)` donde `kind='decision'` y `status='active'`. La sustitución escribe la anterior como `superseded` antes de insertar; una decisión sobre un tema ocupado devuelve `E_CONSTRAINT`; `init.sh --migrate` crea el índice y rechaza una base con temas duplicados. Checkpoints y preferencias conservan el protocolo insert-first y su verificación posterior |
+| ¿Cómo se informa del corte de `recall` en 1000 resultados (FR-ACM-03 y FR-ACM-07)? | el corte era silencioso y sin cursor: una página podía ocultar resultados sin señalarlo | PO e ingeniería | **Decidido (PO, 2026-11-28): se mantiene el tope de 1000 sin cursor y la respuesta declara el corte** con `"truncated":true` y `"message":"hay más de 1000 observaciones activas; el resultado puede estar incompleto, afina la consulta"` |
 
 ## 15. Plan de validación y revisión
 
@@ -451,6 +454,9 @@ Las líneas base de M-ACM-01 a M-ACM-04 proceden de una medición histórica sob
 | 2026-11-19 | 0.1.0 | `init.sh` crea memoria limpia por defecto; `--demo` añade el fixture (revisa la decisión previa) | aprobada | PO | un proyecto nuevo no debe contener datos ficticios (tk-34) |
 | 2026-11-19 | 0.1.0 | Guion de reanudación acotado por `topic_key` y `pref_key`; objetivo de M-ACM-03 intacto | aprobada | PO | el guion completo no cabe en 2 000 tokens (tk-23) |
 | 2026-11-27 | 0.1.0 | Persistencia SQLite directa sin DB-AI (ADR-001) | aprobada | PO | emancipación del producto; procedencia tk-86 |
+| 2026-11-28 | 0.2.0 | El `id` de sesión es el nombre dado por `--session`/`OPENCODE_SESSION_ID` | aprobada | PO | requisito y código coinciden; UUIDv7 queda para observaciones, preferencias, checkpoints e historial de certeza |
+| 2026-11-28 | 0.2.0 | Índice único parcial `ux_observations_active_decision`; la decisión anterior pasa a `superseded` antes de insertar | aprobada | PO | una sola decisión activa por tema como garantía del almacén |
+| 2026-11-28 | 0.2.0 | `recall` declara el corte de 1000 con `truncated` y mensaje, sin cursor | aprobada | PO | el corte deja de ser silencioso |
 
 Condiciones que obligan a revisar este PRD: cambio del esquema o de las garantías de almacén, validación de métricas, decisión sobre las preguntas de §14, o cambio del alcance del CLI.
 
@@ -458,7 +464,7 @@ Condiciones que obligan a revisar este PRD: cambio del esquema o de las garantí
 
 | Afirmación crítica | Grado | Fuente | Localización | Límite |
 |---|---|---|---|---|
-| El módulo Go expone `find`, `touch`, `write` y `batch`, con ETag de contenido y transacción inmediata | hecho | código y suite | `go/internal/memory/sqlite.go`; DESIGN §6 y §11 | la primera captura concurrente de un tema no se provocó; §5.4 |
+| El módulo Go expone `find`, `touch`, `write` y `batch`, con ETag de contenido y transacción inmediata | hecho | código y suite | `go/internal/memory/sqlite.go`; DESIGN §6 y §11 | la primera captura concurrente de un tema la cierra el índice único parcial; la de checkpoints y preferencias no se provocó; §5.4 |
 | `acm --version` informa versión y commit | hecho | código y ejecución observada | `go/cmd/acm/main.go`; README | sin `ldflags`, `commit` es `dev` |
 | `recall` busca por términos con casefold, sin FTS ni ranking | hecho | código y tests | `go/internal/memory/recall.go`; DESIGN §10 | no se mide recall semántico |
 | `find` soporta filtros, orden y límite; no hay proyección de columnas | hecho | código | `go/internal/memory/sqlite.go`; DESIGN §7 y §10 | el control de contexto depende del límite y del tamaño del texto |
@@ -485,13 +491,13 @@ Condiciones que obligan a revisar este PRD: cambio del esquema o de las garantí
 ## 18. Estado de preparación y puerta de calidad
 
 ```text
-Estado de preparación: VIGENTE con brechas declaradas en §14
+Estado de preparación: VIGENTE sin brechas abiertas entre requisito y código
 Documento entregado: PRD completo; líneas base históricas y veredictos de M-ACM-01 a M-ACM-05 en §7 y §17; administración y diagnóstico en FR-ACM-11 y FR-ACM-12
 Versión preparada: 0.2.0 con administración AIF y `acm doctor`; la publicación e instalación requieren autorización del PO
 Fuentes inventariadas: §1.1
 Afirmaciones críticas y trazabilidad: §17
-Contradicciones y UNKNOWN: sin UNKNOWN vivos en las métricas; las brechas entre requisito y código se declaran en §14; la magnitud del problema de continuidad no se midió con entrevistas
-Decisiones pendientes: tres brechas de §14 (identificador de sesión en FR-ACM-02, decisión activa por tema en FR-ACM-04 y corte de `recall` en 1000 en FR-ACM-03 y FR-ACM-07). Resueltas: ratificación de M-ACM-05 por el PO (2026-11-28), persistencia SQLite directa sin DB-AI (2026-11-27, ADR-001) y re-medición de M-ACM-01 a M-ACM-04 sobre el binario Go (2026-11-28)
+Contradicciones y UNKNOWN: sin UNKNOWN vivos en las métricas ni brechas abiertas entre requisito y código; la magnitud del problema de continuidad no se midió con entrevistas
+Decisiones pendientes: ninguna de las tres brechas antes abiertas en §14 queda pendiente; el identificador de sesión, la decisión activa por tema y el corte de `recall` se decidieron el 2026-11-28. Resueltas: ratificación de M-ACM-05 por el PO (2026-11-28), persistencia SQLite directa sin DB-AI (2026-11-27, ADR-001) y re-medición de M-ACM-01 a M-ACM-04 sobre el binario Go (2026-11-28)
 Validaciones necesarias: producto, diseño, ingeniería, QA y usuarios (§15); M-ACM-05 ratificada por el PO el 2026-11-28
-Veredicto de la puerta de calidad: VIGENTE con brechas declaradas en §14; el 5/5 de M-ACM-05 lo puntuó un evaluador delegado y el PO lo ratificó el 2026-11-28; la emancipación se aprobó el 2026-11-27 (PO)
+Veredicto de la puerta de calidad: VIGENTE sin brechas abiertas entre requisito y código; el 5/5 de M-ACM-05 lo puntuó un evaluador delegado y el PO lo ratificó el 2026-11-28; la emancipación se aprobó el 2026-11-27 (PO)
 ```

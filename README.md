@@ -140,8 +140,11 @@ palabras de la consulta; si no hay resultados, descarta palabras funcionales y,
 con tres o más términos, acepta que falte uno y ordena por número de
 coincidencias. Cuando la relajación cambia la búsqueda, la respuesta lleva
 `"relaxed":true`. Si aun así no hay nada, devuelve `"count":0` y
-`"message":"sin resultados; prueba otras palabras clave"`. El `limit` va de 1 a
-100 (por defecto 10). La comparación usa casefold y NFD sin marcas combinantes.
+`"message":"sin resultados; prueba otras palabras clave"`. Su universo son las
+observaciones activas, con un tope de 1 000: cuando hay más, la respuesta lo
+declara con `"truncated":true` y un `message` que pide afinar la consulta; no hay
+cursor ni paginación. El `limit` va de 1 a 100 (por defecto 10). La comparación
+usa casefold y NFD sin marcas combinantes.
 
 `preference` distingue el origen: `origin` admite `human` o `agent`, y `human`
 solo se usa si la persona manifestó la preferencia expresamente; una preferencia
@@ -213,8 +216,11 @@ copia es del operador.
 Para habilitar el historial de cambios de certeza en una base v1 anterior, el
 operador puede ejecutar explícitamente `bash init.sh --migrate` con `ACM_HOME`
 apuntando al proyecto. La migración es aditiva y conserva las filas existentes;
-sin ella, el resto de operaciones sigue disponible, pero no se puede corregir
-solo la certeza con historial.
+también crea el índice único parcial que garantiza una sola decisión activa por
+tema, y rechaza la base sin tocarla si ya hay temas con dos decisiones activas.
+Sin migrar, el resto de operaciones sigue disponible, pero no se puede corregir
+solo la certeza con historial y la unicidad de la decisión activa queda en el
+protocolo y la verificación del agente.
 
 ## Escenarios y pruebas
 

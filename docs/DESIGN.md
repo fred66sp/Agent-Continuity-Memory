@@ -115,7 +115,7 @@ Tabla clave/valor de infraestructura, no de conocimiento. `id` es UUIDv7 y `name
 
 ### 4.3 `sessions`
 
-Registra la sesión de trabajo de ACM. El `id` es el nombre dado por `--session` o `OPENCODE_SESSION_ID`; `agent_id`, `source`, `goal`, `status`, `started_at`, `ended_at`, `summary` y marcas temporales. UUIDv7 identifica observaciones, preferencias, checkpoints e historial de certeza, no la sesión. La sesión de ACM es una fila de memoria, no una sesión de sistema del CLI. Cada agente escribe en su propia sesión y no modifica la de otro; la recuperación puede leer checkpoints de sesiones anteriores del proyecto, aunque pertenezcan a otro agente, porque la continuidad es del proyecto y la procedencia queda registrada.
+Registra la sesión de trabajo de ACM. El `id` es el nombre dado por `--session` o `OPENCODE_SESSION_ID`, con el patrón `[A-Za-z0-9._-]{1,128}`; `agent_id`, `source`, `goal`, `status`, `started_at`, `ended_at`, `summary` y marcas temporales. UUIDv7 identifica observaciones, preferencias, checkpoints e historial de certeza, no la sesión. La sesión de ACM es una fila de memoria, no una sesión de sistema del CLI. Cada agente escribe en su propia sesión y no modifica la de otro; la recuperación puede leer checkpoints de sesiones anteriores del proyecto, aunque pertenezcan a otro agente, porque la continuidad es del proyecto y la procedencia queda registrada.
 
 La sesión se abre antes de escribir conocimiento y se cierra al terminar. Un cierre escribe `status`, `ended_at` y `summary` con ETag. El vínculo de un recuerdo con su sesión es procedencia, no permiso: un recuerdo o una preferencia posterior al cierre se vincula a la sesión cerrada, y una sesión inexistente sigue siendo un error. El CLI limita esos campos al cierre y al `checkpoint`; la inmutabilidad del resto es convención de la skill (§6.3).
 
@@ -154,6 +154,7 @@ Preferencias operativas del proyecto por clave: `pref_key`, `value`, `rationale`
 | `ix_observations_session` | `session_id`, `created_at` | historial de una sesión |
 | `ix_observations_kind_status` | `kind`, `status`, `created_at` | decisiones y descubrimientos activos |
 | `ix_observations_topic` | `topic_key`, `status` | decisión activa por tema |
+| `ux_observations_active_decision` | `topic_key`, solo `kind = 'decision' AND status = 'active'` | una sola decisión activa por tema; segunda inserción `E_CONSTRAINT` |
 | `ix_confidence_history_observation` | `observation_id`, `changed_at` | historial de certeza de un recuerdo |
 | `ix_checkpoints_session` | `session_id`, `created_at` | checkpoints de una sesión |
 | `ix_checkpoints_status` | `status`, `created_at` | checkpoint activo |
@@ -223,6 +224,10 @@ CREATE TABLE observations (
 CREATE INDEX ix_observations_session ON observations (session_id, created_at);
 CREATE INDEX ix_observations_kind_status ON observations (kind, status, created_at);
 CREATE INDEX ix_observations_topic ON observations (topic_key, status);
+-- Una sola decisión activa por tema: el lote marca la anterior superseded antes de insertar.
+CREATE UNIQUE INDEX ux_observations_active_decision
+  ON observations (topic_key)
+  WHERE kind = 'decision' AND status = 'active';
 
 -- Historial de cambios de certeza. Tabla aditiva compatible con v1: el doctor
 -- acepta tablas extra y `init.sh --migrate` la añade o la actualiza en una base
@@ -308,6 +313,7 @@ CREATE INDEX ix_preferences_status ON preferences (status, created_at);
 | `UNIQUE(name)` en `meta` | una sola fila por clave de metadatos | SQLite |
 | `CHECK` de enumeraciones | `source`, `kind`, `status`, `confidence` y estado de sesión quedan en valores conocidos | SQLite |
 | `CHECK` de decisión | `kind = 'decision'` exige `topic_key` y `rationale` no vacío | SQLite |
+| `UNIQUE` parcial `ux_observations_active_decision` | una segunda decisión activa del mismo tema devuelve `E_CONSTRAINT`; la anterior debe pasar a `superseded` antes de insertar | SQLite + módulo Go |
 | `CHECK` de sustitución | `status = 'superseded'` exige `superseded_by`; `status = 'active'` lo prohíbe | SQLite |
 | `CHECK` de no vacío | título, cuerpo, objetivo, estado, próximos pasos, clave y valor no pueden ser cadenas vacías | SQLite |
 | FK sin cascadas | no hay `DELETE` en el CLI ni cascadas en el esquema; la historia no se borra | SQLite |
@@ -343,16 +349,16 @@ Campos por tabla:
 Para sustituir una decisión, un checkpoint o una preferencia:
 
 1. Leer la fila anterior y guardar su ETag.
-2. Preparar un `batch` con dos operaciones: `touch` de la fila nueva y `write` de la anterior con `status = 'superseded'`, `superseded_by` igual al id de la fila nueva y `updated_at`.
-3. Ordenar el lote: primero la inserción y después la actualización. La actualización referencia una fila preexistente; no se encadena sobre una fila creada en el mismo lote.
+2. Preparar un `batch` con dos operaciones: `write` de la anterior con `status = 'superseded'`, `superseded_by` igual al id de la fila nueva y `updated_at`; y `touch` de la fila nueva.
+3. Ordenar el lote según la garantía de su tabla. En decisiones, el `write` de la anterior va primero y el `touch` después: el índice único parcial `ux_observations_active_decision` rechaza en todo momento dos decisiones activas del mismo tema. En checkpoints y preferencias, el `touch` va primero y el `write` después: no hay índice parcial y la inserción de la nueva no compite con la anterior.
 4. Ejecutar el lote; si falla, revierte completo.
 5. Verificar con una lectura: exactamente una fila activa para el tema, la sesión o la clave.
 
 El `if_match` de la fila anterior es el punto de serialización. Dos agentes que intenten sustituir la misma fila compiten por el mismo ETag: el primero confirma y cambia el ETag; el segundo recibe `E_CONFLICT` y revierte su inserción. Así no quedan dos sustituciones confirmadas.
 
-**Límite conocido:** si no existe fila activa previa (primera captura de un tema, de una sesión o de una clave), dos agentes concurrentes pueden insertar dos filas activas. No hay una restricción única parcial que lo impida sin romper el lote: un índice único parcial sobre “activo” evaluaría la inserción antes de la actualización de la fila anterior y haría fallar el lote, y el almacén no permite diferir la restricción. La skill verifica después de cada captura y, si encuentra dos activas, las marca `needs_review` y registra una decisión de reconciliación.
+**Una decisión activa por tema es garantía del almacén.** El índice `ux_observations_active_decision` sobre `observations(topic_key)` con `WHERE kind = 'decision' AND status = 'active'` impide una segunda decisión activa del mismo tema. El lote de sustitución escribe la anterior como `superseded` antes de insertar la nueva, de modo que el índice nunca ve dos activas en la misma transacción. Crear una decisión sobre un tema ocupado sin sustituir devuelve `E_CONSTRAINT`, y la primera captura concurrente de un tema queda cerrada por el mismo índice: la segunda inserción choca con la primera confirmada. `init.sh --migrate` crea el índice y rechaza la base si ya hay temas con más de una decisión activa; una base sin migrar sigue operando con el protocolo y la verificación posteriores, pero sin la garantía del esquema.
 
-Por la misma razón no se usan índices únicos parciales para “una activa por tema, sesión o clave”. La invariante se mantiene por el protocolo transaccional y la verificación, no por el esquema.
+**Límite restante:** los checkpoints y las preferencias no tienen índice parcial. Su lote conserva el orden insert-first (`touch` y después `write` de la anterior), y dos primeras capturas concurrentes de la misma sesión o clave todavía pueden dejar dos filas activas. La skill verifica después de cada captura y, si encuentra dos activas, las marca `needs_review` y registra una decisión de reconciliación.
 
 ### 5.5 Triggers y reglas no ejecutables
 
@@ -366,7 +372,7 @@ El módulo `go/internal/memory` solo expone cuatro operaciones de almacén, y ni
 
 | Operación | Uso | Límite |
 |---|---|---|
-| `find` | leer filas con filtros, orden y límite | no devuelve más de 1 000 filas por llamada |
+| `find` | leer filas con filtros, orden y límite | no devuelve más de 1 001 filas por llamada (el centinela que usa `recall` para detectar el corte) |
 | `touch` | insertar una fila | sin precondición; una clave única duplicada es `E_CONSTRAINT` |
 | `write` | actualizar una fila | exige `if_match`; el ETag se comprueba en la misma transacción |
 | `batch` | varias mutaciones atómicas | una transacción `BEGIN IMMEDIATE`; o todas o ninguna |
@@ -426,9 +432,9 @@ El almacén no distingue “escribir solo al abrir y al cerrar”. El CLI aplica
 1. Buscar la decisión activa del tema: `find` por `kind = 'decision'`, `topic_key` y `status = 'active'`.
 2. Si existe, leerla y guardar su ETag.
 3. Calcular el hash de la nueva decisión; incluir `topic_key` y `rationale` no vacío. Si el hash coincide con una fila existente, no crear otra: es la misma decisión o falta contexto que la distinga; resolverlo antes de preparar el lote.
-4. Preparar el `batch` de §5.4: `touch` de la nueva decisión y `write` de la anterior a `superseded` con `superseded_by`.
+4. Preparar el `batch` de §5.4: `write` de la anterior a `superseded` con `superseded_by` y después `touch` de la nueva decisión.
 5. Ejecutar y verificar: una sola activa para el tema, la anterior conservada con su rationale y su enlace.
-6. Si no existía una activa, insertar la nueva y verificar que no apareció otra activa en paralelo; si apareció, reconciliar (§5.4).
+6. Si no existía una activa, insertar la nueva: el índice `ux_observations_active_decision` rechaza con `E_CONSTRAINT` una segunda activa del mismo tema, incluida una primera captura concurrente, así que no queda carrera que reconciliar en decisiones.
 
 ### 8.4 Capturar un checkpoint
 
@@ -499,7 +505,8 @@ Una fila `superseded` exige `superseded_by`; una `active` lo prohíbe. Una fila 
 | Duplicado exacto | `UNIQUE(content_hash)`; segunda inserción `E_CONSTRAINT` | cómo recuperar y actualizar metadatos |
 | Duplicado semántico | no hay detección automática | comparar por `topic_key`, `kind` y texto; marcar `needs_review` |
 | Sustitución | lote atómico, ETag de la fila anterior, `CHECK` del enlace | elegir el momento y verificar una sola activa |
-| Una activa por tema, sesión o clave | protocolo de §5.4 y verificación posterior | primera captura concurrente se reconcilia |
+| Una activa por tema (decisiones) | índice único parcial `ux_observations_active_decision`; segunda inserción `E_CONSTRAINT` | sustituir la activa antes de crear otra |
+| Una activa por sesión o clave (checkpoints y preferencias) | protocolo de §5.4 y verificación posterior | primera captura concurrente se reconcilia |
 | Obsolescencia | `CHECK` y FK; no hay borrado en el CLI | decidir `obsolete` o `needs_review` |
 | Revisión temporal | `review_after` es un dato | cadencia, umbral y acción |
 | Hash | formato y unicidad | canonicalización y campos |
@@ -520,7 +527,7 @@ Una fila `superseded` exige `superseded_by`; una `active` lo prohíbe. Una fila 
 | ¿Qué pasó en esta sesión? | `find` en `observations` por `session_id` | 50 |
 | ¿Qué hay en la base? | `find` con límite corto por tabla | no aplica |
 
-`find` acepta `--where`, `--order` con desempate por PK y `--limit`; la recencia se pide ordenando por `started_at` descendente, no con ventanas temporales ni ordenación local. El checkpoint se busca por `session_id`; solo sin sesión conocida se piden primero las sesiones ordenadas. `recall` devuelve los recuerdos activos con `title`, `body` y `topic_key`; el detalle se lee de la fila que interesa.
+`find` acepta `--where`, `--order` con desempate por PK y `--limit`; la recencia se pide ordenando por `started_at` descendente, no con ventanas temporales ni ordenación local. El checkpoint se busca por `session_id`; solo sin sesión conocida se piden primero las sesiones ordenadas. `recall` devuelve los recuerdos activos con `title`, `body` y `topic_key`; el detalle se lee de la fila que interesa. Su universo es el de las observaciones activas, con un tope de 1 000: cuando hay más, la respuesta lo declara con `"truncated":true` y un `message` que pide afinar la consulta; no hay cursor ni paginación.
 
 El guion por defecto está acotado (protocolos de la skill, §1.4 y §3.6): decisiones solo del `topic_key` de la tarea en curso y preferencias solo por las `pref_key` aplicables. Con `session_id` conocido son cuatro `find`; en frío, la ventana de sesiones añade el quinto. La medición está en [evidence-benchmark.md](../scenarios/evidence/evidence-benchmark.md) §8.
 
@@ -604,7 +611,7 @@ No se fija WAL. La contención se resuelve con transacciones de escritura y tiem
 | D-ACM-07 | propuesta | `content_hash` calculado por el productor y `UNIQUE` en el esquema | triggers de hash; deduplicación semántica | dedup exacta determinista; variantes manuales | FR-ACM-03, FR-ACM-08, NFR-ACM-02 |
 | D-ACM-08 | propuesta | estados `active`, `superseded`, `obsolete`, `needs_review` y `review_after` | borrado lógico por fecha; bandera `deleted` | ciclo de vida explícito; la historia no se borra | FR-ACM-04, FR-ACM-06, FR-ACM-08 |
 | D-ACM-09 | propuesta | sin triggers; hash, promoción y revisión son convenciones verificadas | triggers de escritura; capa de aplicación | el esquema no necesita triggers; las invariantes se verifican después | FR-ACM-09, NFR-ACM-05 |
-| D-ACM-10 | propuesta | sustitución atómica en un lote; sin índices únicos parciales | índice parcial sobre “activo”; dos transacciones | el lote funciona con el almacén; la primera captura concurrente se reconcilia | FR-ACM-04, FR-ACM-05, FR-ACM-08, FR-ACM-09 |
+| D-ACM-10 | aprobada (PO, 2026-11-28) | sustitución atómica en un lote; índice único parcial para decisiones y la anterior a `superseded` antes de insertar | índice parcial sobre “activo” para todas las tablas; dos transacciones | el lote funciona con el almacén; la primera captura concurrente queda cerrada en decisiones y se reconcilia en checkpoints y preferencias | FR-ACM-04, FR-ACM-05, FR-ACM-08, FR-ACM-09 |
 | D-ACM-11 | propuesta | operaciones de almacén `find`/`touch`/`write`/`batch`; sin `cp`, `mv`, `rm` ni DDL | escritura directa sin capa; operaciones de fichero | evita borrado y renombrado accidentales; el fichero no es seguridad | FR-ACM-01, NFR-ACM-05 |
 | D-ACM-12 | propuesta | sesiones escribibles al abrir y cerrar; lectura durante el trabajo | prohibir `write` en sesiones; escritura por columna | el cierre es posible; la disciplina temporal es convención | FR-ACM-02, FR-ACM-10 |
 | D-ACM-13 | aprobada | no se almacenan conversaciones completas; solo conocimiento consolidado | registro bruto de sesión; prompts completos | privacidad y contexto; se pierde detalle no consolidado | NFR-ACM-03 |
@@ -616,7 +623,7 @@ No se fija WAL. La contención se resuelve con transacciones de escritura y tiem
 Notas de las decisiones con más matiz:
 
 - **D-ACM-05.** Una tabla `decisions` separada daría columnas más limpidas, pero multiplicaría la búsqueda (una pasada por tabla), la deduplicación y el ciclo de vida. Engram usa observaciones con tipos; ACM adopta esa forma sin copiar su implementación. Las decisiones conservan `rationale`, `alternatives` y `consequences` y un `CHECK` que exige tema y motivo.
-- **D-ACM-09 y D-ACM-10.** Los triggers y los índices únicos parciales parecen la forma natural de imponer “una activa por tema”. Ambos chocan con el protocolo: el índice parcial evalúa la inserción de la fila nueva antes de que el lote sustituya la anterior, haciendo fallar la transacción. La invariante se mantiene por el ETag de la fila anterior y la verificación posterior.
+- **D-ACM-09 y D-ACM-10.** Los triggers siguen descartados: la integridad se obtiene con restricciones del esquema. Los índices únicos parciales, en cambio, se adoptaron para decisiones el 2026-11-28: uno sobre “activo” evaluaba la inserción de la fila nueva antes de que el lote sustituyera la anterior y rompía la transacción; el lote de decisiones ahora escribe la anterior como `superseded` antes de insertar, de modo que el índice nunca ve dos activas. El mismo índice cierra la carrera de primera captura de un tema. Checkpoints y preferencias conservan el orden insert-first y la verificación posterior porque no tienen índice parcial.
 - **D-ACM-12.** La política por prefijo no distingue “después de abrir”. Se permite escribir en sesiones para poder cerrarlas; la skill limita los campos y el momento. La alternativa de prohibir `write` dejaría sesiones abiertas para siempre.
 
 ## 14. Histórico: carencias de DB-AI que motivaron la emancipación
@@ -749,7 +756,7 @@ La comprobación confirma la regla de §4.1: con `id TEXT NOT NULL PRIMARY KEY`,
 - `acm --version` imprime la versión del módulo y el commit; sin `ldflags`, `commit` es `dev`.
 - El rendimiento y el contexto se midieron sobre un fixture determinista de 10 240 observaciones y hardware declarado en [evidence-benchmark.md](../scenarios/evidence/evidence-benchmark.md): M-ACM-01, M-ACM-02 y M-ACM-04 se superan; M-ACM-03 se supera con `session_id` conocido y falla en frío por el guion sin sesión. Son mediciones históricas sobre DB-AI; la re-medición sobre el binario Go ([evidence-benchmark-binary.md](../scenarios/evidence/evidence-benchmark-binary.md)) supera los cuatro objetivos con sesión conocida: 1 invocación, p95 29,86 ms, 973 tokens y 2 invocaciones por captura. M-ACM-05 se probó con dos agentes reales ([evidence-agents.md](../scenarios/evidence/evidence-agents.md)): 5 de 5 por evaluador delegado, ratificada por el PO el 2026-11-28. No es una prueba de producción.
 - No se probó `E_COMMIT_UNKNOWN` de forma provocada; el protocolo de §11 sigue el contrato y la suite cubre el camino con un commit simulado.
-- La primera captura simultánea de dos filas activas del mismo tema no se provocó: §5.4 sigue siendo razonamiento sobre ETag y transacción.
+- La primera captura simultánea de dos decisiones activas del mismo tema no se provocó con dos procesos; la garantía es del índice `ux_observations_active_decision` y la suite comprueba el rechazo de la segunda inserción. La carrera equivalente en checkpoints y preferencias sigue siendo razonamiento sobre ETag y transacción (§5.4).
 
 ## 16. Riesgos y límites del diseño
 
@@ -757,7 +764,8 @@ La comprobación confirma la regla de §4.1: con `id TEXT NOT NULL PRIMARY KEY`,
 |---|---|---|
 | `recall` sin ranking | recall y latencia dependen del volumen | filtros selectivos, límites, topes de texto |
 | `find` devuelve la fila completa | contexto inflado | límites cortos y cuerpos acotados |
-| Primera captura concurrente de un tema | dos activas posibles | verificación posterior y reconciliación; §5.4 |
+| Primera captura concurrente de un tema | dos decisiones activas | cerrada por `ux_observations_active_decision`; §5.4 |
+| Primera captura concurrente de una sesión o clave | dos checkpoints o preferencias activas | verificación posterior y reconciliación; §5.4 |
 | Reutilización exacta tras una sustitución | el `UNIQUE(content_hash)` impide una fila nueva idéntica | documentar la revalidación sobre la fila existente o capturar una variante con contexto nuevo; §5.3 y §9.2 |
 | Convenciones no ejecutables | memoria inconsistente si el agente las ignora | checklist de la skill y verificación posterior; ACM-04/05 |
 | El fichero no es seguridad | acceso directo lo salta | permisos del sistema operativo; límite declarado |
@@ -858,11 +866,13 @@ anterior para sus errores (`E_USAGE` 2, `E_NOT_FOUND` 3, `E_CONSTRAINT` 6,
 | Continuidad idéntica | `Start`, `Continuity` y `checkpointMarkdown` producen el Markdown compacto documentado en el README | `TestStartOpensAndRestores`, `TestStartMarkdown` |
 | Consulta administrativa sin sesión | `inspect` lee con `find` y nunca resuelve `OPENCODE_SESSION_ID`; sus recursos y filtros son un conjunto cerrado | `TestAdminInspectSessions`, `TestInspectAndRegularizePriorSessions` |
 | Listados recorribles | `inspect` lee una página con `limit+1`, ordena por recencia e `id` y devuelve `next`; `after` repite la página siguiente con el mismo orden | `TestAdminPaginationOver200`, `TestInspectPaginationOverAIF` |
-| Corrección de contenido | `ReplaceObservation` y `ReplaceDecision` hacen `touch` de la copia y `write` de la anterior a `superseded` en un solo `batch`; la copia conserva sesión, agente y fuente | `TestAdminReplaceObservation`, `TestAdminReplaceDecision`, `TestAdminCorrectionPreservesProvenance` |
+| Corrección de contenido | `ReplaceObservation` y `ReplaceDecision` hacen `write` de la anterior a `superseded` y `touch` de la copia en un solo `batch`; la copia conserva sesión, agente y fuente | `TestAdminReplaceObservation`, `TestAdminReplaceDecision`, `TestAdminCorrectionPreservesProvenance` |
+| Una decisión activa por tema | índice único parcial `ux_observations_active_decision`; crear sobre un tema ocupado devuelve `E_CONSTRAINT`; el lote de sustitución escribe la anterior antes de insertar; una inserción directa por SQL también se rechaza | `TestDecisionOneActivePerTopic`, `TestSchemaRejectsDuplicateActiveDecision` |
+| Corte de `recall` declarado | lee 1 001 filas; con más de 1 000 activas devuelve `truncated:true` y el `message` que pide afinar la consulta | `TestRecallTruncated` |
 | Corrección solo de certeza | `correctConfidence` escribe `confidence` y hace `touch` de `observation_confidence_history` en un solo `batch`; el `id` y el `content_hash` no cambian | `TestAdminCorrectConfidenceChange`, `TestAdminConfidenceRollback` |
 | Procedencia del corrector y del original | el historial guarda al corrector (`agent_id`, `source`, `session_id` nulo) y el origen del recuerdo (`origin_agent_id`, `origin_source`, `origin_session_id`) | `TestAdminConfidenceProvenance` |
 | Historial ausente en v1 | una base sin `observation_confidence_history` opera; `inspect confidence_history` lo declara y un cambio solo de certeza devuelve `E_CONSTRAINT` con `--migrate` | `TestAdminConfidenceMigrationV1` |
-| Migración manual y explícita | `init.sh --migrate` valida versión 1, integridad y claves foráneas antes de crear o reconstruir la tabla; es idempotente y no toca una base corrupta o de versión desconocida | `TestInitMigrateRebuildsOldProvenance`, `TestInitMigrateRejectsMalformedHistory`, `TestInitMigrateRejectsForeignKeyError`, `TestInitMigrateCorruptKeepsFile`, `TestInitMigrateRejectsUnknownVersion` |
+| Migración manual y explícita | `init.sh --migrate` valida versión 1, integridad y claves foráneas antes de crear o reconstruir la tabla y de crear el índice de decisión; rechaza una base con temas duplicados y es idempotente; no toca una base corrupta o de versión desconocida | `TestInitMigrateRebuildsOldProvenance`, `TestInitMigrateRejectsMalformedHistory`, `TestInitMigrateRejectsForeignKeyError`, `TestInitMigrateCorruptKeepsFile`, `TestInitMigrateRejectsUnknownVersion`, `TestInitMigrateRejectsDuplicateDecisions` |
 | Desactivación sin borrado | `deactivateRow` cambia `status` a `obsolete` con ETag; no hay `DELETE` y una fila `superseded` se rechaza | `TestAdminDeactivate` |
 | Re-registro de contenido retirado | `consolidate` y `SetPreference` responden `E_CONSTRAINT` si el hash coincide con una fila `obsolete` o `superseded`, en vez de consolidar sin fila activa | `TestAdminRetiredContentIsNotReactivated` |
 | Decisiones sin fugas de tipo | `GetDecision` verifica `kind = 'decision'`; un recuerdo consultado como decisión es `E_NOT_FOUND` | `TestAdminDecisionKind` |
@@ -873,8 +883,9 @@ anterior para sus errores (`E_USAGE` 2, `E_NOT_FOUND` 3, `E_CONSTRAINT` 6,
 
 ### 17.4 Límites declarados
 
-- `recall` mantiene el corte de 1 000 observaciones activas y la ausencia de
-  paginación de §10; no se añaden embeddings ni ranking.
+- `recall` mantiene el corte de 1 000 observaciones activas, declara el corte con
+  `"truncated":true` y un `message` que pide afinar la consulta, y no pagina; no se
+  añaden embeddings ni ranking.
 - La administración no expone SQL ni CRUD genérico: `inspect` acepta un conjunto
   cerrado de recursos y filtros, y sus listados se recorren con `limit` (20 por
   defecto, 200 máximo), `after` y `next`. No hay borrado: una fila desactivada o
@@ -882,11 +893,13 @@ anterior para sus errores (`E_USAGE` 2, `E_NOT_FOUND` 3, `E_CONSTRAINT` 6,
 - `doctor` diagnostica, no repara ni migra: una base incompatible o corrupta
   queda como está y el informe lo declara. La reparación es una intervención
   manual autorizada.
-- `init.sh --migrate` es la única vía de migración del historial de certeza y se
-  ejecuta a mano: exige versión 1, integridad y claves foráneas correctas antes
-  de crear o reconstruir la tabla. No se ejecuta sola y no toca las demás tablas.
-  Una base v1 sin migrar sigue operando, salvo la corrección que cambia solo
-  `confidence`.
+- `init.sh --migrate` es la única vía de migración del historial de certeza y del
+  índice de decisión y se ejecuta a mano: exige versión 1, integridad y claves
+  foráneas correctas antes de crear o reconstruir la tabla y de crear el índice,
+  y rechaza una base con temas que ya tienen más de una decisión activa. No se
+  ejecuta sola y no toca las demás tablas. Una base v1 sin migrar sigue operando,
+  salvo la corrección que cambia solo `confidence` y la garantía de una sola
+  decisión activa por tema, que sin el índice queda en el protocolo de §5.4.
 - El perfil AIF es un contrato publicado: este módulo solo aporta las
   `Operation`s y el perfil CLI; no duplica ni reinterpreta la especificación
   canónica de AIF.
