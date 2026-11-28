@@ -295,12 +295,11 @@ def main():
             anterior["status"] = "superseded"
             anterior["superseded_by"] = siguiente["id"]
             anterior["updated_at"] = siguiente["created_at"]
-    # La cadena de sustitución apunta a decisiones posteriores: se inserta sin
-    # enlace y se enlaza en una segunda pasada (la FK es inmediata).
-    enlaces = []
-    for o in observaciones:
-        if o["superseded_by"] is not None:
-            enlaces.append((o["status"], o["superseded_by"], o["updated_at"], o["id"]))
+    # La cadena de sustitución apunta a decisiones posteriores: se inserta con su
+    # estado final dentro de una transacción y las claves foráneas se comprueban al
+    # confirmar, para que el índice único de decisión activa no vea dos activas.
+    con.execute("BEGIN")
+    con.execute("PRAGMA defer_foreign_keys = ON")
     con.executemany(
         "INSERT INTO observations (id, session_id, agent_id, source, kind, title,"
         " body, rationale, alternatives, consequences, topic_key, confidence,"
@@ -310,14 +309,10 @@ def main():
         [(o["id"], o["session_id"], o["agent_id"], o["source"], o["kind"],
           o["title"], o["body"], o["rationale"], o["alternatives"],
           o["consequences"], o["topic_key"], o["confidence"],
-          "active" if o["superseded_by"] else o["status"],
-          o["review_after"], None, o["duplicate_count"],
-          o["last_seen_at"], o["content_hash"], o["origin_ref"],
-          o["created_at"], o["updated_at"]) for o in observaciones],
-    )
-    con.executemany(
-        "UPDATE observations SET status=?, superseded_by=?, updated_at=? WHERE id=?",
-        enlaces,
+          o["status"], o["review_after"], o["superseded_by"],
+          o["duplicate_count"], o["last_seen_at"], o["content_hash"],
+          o["origin_ref"], o["created_at"], o["updated_at"])
+         for o in observaciones],
     )
     con.commit()
 

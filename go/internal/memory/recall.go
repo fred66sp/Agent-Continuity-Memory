@@ -26,14 +26,21 @@ type RecallRow struct {
 }
 
 // RecallResult is the answer of a search: the exact query, how many results,
-// the results and, when the search had to relax, the flag.
+// the results and, when the search had to relax or ran past the cap, the flag.
 type RecallResult struct {
-	Query   string      `json:"query"`
-	Count   int         `json:"count"`
-	Results []RecallRow `json:"results"`
-	Relaxed bool        `json:"relaxed,omitempty"`
-	Message string      `json:"message,omitempty"`
+	Query     string      `json:"query"`
+	Count     int         `json:"count"`
+	Results   []RecallRow `json:"results"`
+	Relaxed   bool        `json:"relaxed,omitempty"`
+	Truncated bool        `json:"truncated,omitempty"`
+	Message   string      `json:"message,omitempty"`
 }
+
+// recallCap is the maximum number of active observations one recall reads.
+const recallCap = 1000
+
+const recallTruncatedMessage = "hay más de 1000 observaciones activas; " +
+	"el resultado puede estar incompleto, afina la consulta"
 
 // Function words dropped only when the exact recall finds nothing.
 var stopwords = map[string]struct{}{}
@@ -84,12 +91,20 @@ func (s *Store) Recall(ctx context.Context, session, query string, limit int) (R
 	}
 	limit = max(1, min(limit, 100))
 
-	// status=active goes in the filter, before the limit; 1000 is the cap of
-	// one query. shortcut: no pagination, more than 1000 active observations
-	// are truncated.
-	found, err := s.rows(ctx, "observations", []string{"status=active"}, "", 1000)
+	// status=active goes in the filter, before the limit. Reading one row past
+	// the cap tells truncated apart from exactly at the cap; without a cursor,
+	// the answer declares the cut rather than hiding it.
+	found, err := s.rows(ctx, "observations", []string{"status=active"}, "", recallCap+1)
 	if err != nil {
 		return RecallResult{}, err
+	}
+	truncated := len(found) > recallCap
+	if truncated {
+		found = found[:recallCap]
+	}
+	message := ""
+	if truncated {
+		message = recallTruncatedMessage
 	}
 	type candidate struct {
 		observation map[string]string
@@ -139,7 +154,7 @@ func (s *Store) Recall(ctx context.Context, session, query string, limit int) (R
 		if results := hits(stage); len(results) > 0 {
 			return RecallResult{
 				Query: query, Count: len(results), Results: results,
-				Relaxed: index > 0,
+				Relaxed: index > 0, Truncated: truncated, Message: message,
 			}, nil
 		}
 	}
@@ -174,8 +189,15 @@ func (s *Store) Recall(ctx context.Context, session, query string, limit int) (R
 			}
 			return RecallResult{
 				Query: query, Count: len(results), Results: results, Relaxed: true,
+				Truncated: truncated, Message: message,
 			}, nil
 		}
+	}
+	if truncated {
+		return RecallResult{
+			Query: query, Count: 0, Results: []RecallRow{},
+			Truncated: true, Message: recallTruncatedMessage,
+		}, nil
 	}
 	return RecallResult{
 		Query: query, Count: 0, Results: []RecallRow{},

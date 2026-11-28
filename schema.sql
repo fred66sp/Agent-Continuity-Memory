@@ -62,6 +62,10 @@ CREATE TABLE observations (
 CREATE INDEX ix_observations_session ON observations (session_id, created_at);
 CREATE INDEX ix_observations_kind_status ON observations (kind, status, created_at);
 CREATE INDEX ix_observations_topic ON observations (topic_key, status);
+-- Una sola decisión activa por tema: el lote marca la anterior superseded antes de insertar.
+CREATE UNIQUE INDEX ux_observations_active_decision
+  ON observations (topic_key)
+  WHERE kind = 'decision' AND status = 'active';
 
 -- Historial de cambios de certeza. Tabla aditiva compatible con v1: el doctor
 -- acepta tablas extra y `init.sh --migrate` la añade o la actualiza en una base

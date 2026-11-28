@@ -4,7 +4,7 @@
 #
 #   bash init.sh                 # memoria vacía: esquema + metadatos del proyecto
 #   bash init.sh --demo          # añade los datos ficticios de seed.sql
-#   bash init.sh --migrate       # añade el historial de certeza a una base existente
+#   bash init.sh --migrate       # añade historial de certeza e índice único de decisión
 #   ACM_HOME=/ruta bash init.sh  # otra raíz (la memoria vive en $ACM_HOME/.agent-memory)
 #   ACM_ALIAS=memtest bash init.sh
 #
@@ -262,9 +262,22 @@ else
       || fail "no se pudieron comprobar las claves foráneas de $db"
     [ -z "$foreign" ] \
       || fail "claves foráneas incoherentes en $db; no se modifica"
+    duplicates=$(sql "$db" \
+      "SELECT count(*) FROM (SELECT topic_key FROM observations
+        WHERE kind='decision' AND status='active'
+        GROUP BY topic_key HAVING count(*) > 1);") \
+      || fail "no se pudieron contar las decisiones activas de $db"
+    [ "$duplicates" -eq 0 ] \
+      || fail "hay $duplicates temas con más de una decisión activa; revoca una con acm aif deactivate o sustitúyela antes de migrar"
     migrate_confidence "$db" \
       || fail "la migración del historial de certeza falló; la base no se modificó"
-    note "migración: historial de cambios de certeza aplicado"
+    sqlite3 -bail -cmd '.timeout 5000' "$db" <<'SQL' \
+      || fail "no se pudo crear el índice único de decisión activa en $db"
+CREATE UNIQUE INDEX IF NOT EXISTS ux_observations_active_decision
+  ON observations (topic_key)
+  WHERE kind = 'decision' AND status = 'active';
+SQL
+    note "migración: historial de cambios de certeza e índice único de decisión activa aplicados"
   fi
 fi
 
@@ -298,11 +311,17 @@ if [ "$migrate" -eq 1 ]; then
     || fail "no se pudo comprobar la forma del historial de certeza"
   [ "$shape" = "new" ] \
     || fail "la migración dejó el historial en forma '$shape'; se esperaba new"
+  unique=$(sql "$db" \
+    "SELECT count(*) FROM sqlite_master WHERE type='index'
+      AND name='ux_observations_active_decision';") \
+    || fail "no se pudo leer el índice único de decisión activa de $db"
+  [ "$unique" -eq 1 ] \
+    || fail "la migración no creó el índice único de decisión activa"
   foreign=$(sql "$db" "PRAGMA foreign_key_check;") \
     || fail "no se pudieron comprobar las claves foráneas tras la migración"
   [ -z "$foreign" ] \
     || fail "claves foráneas incoherentes tras la migración; revisa $db"
-  note "verificación de migración: forma del historial y claves foráneas ok"
+  note "verificación de migración: historial, índice único y claves foráneas ok"
 fi
 
 printf 'listo: memoria de ACM en %s (alias %s)\n' "$db" "$alias_name"

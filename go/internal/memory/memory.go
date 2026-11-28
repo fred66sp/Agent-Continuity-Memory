@@ -225,6 +225,7 @@ func (s *Store) RecordObservation(ctx context.Context, session, kind string,
 	if err != nil {
 		return "", err
 	}
+	topic := strings.TrimSpace(observation.Topic)
 	content := map[string]any{
 		"kind":         kind,
 		"title":        title,
@@ -232,7 +233,7 @@ func (s *Store) RecordObservation(ctx context.Context, session, kind string,
 		"rationale":    strings.TrimSpace(observation.Rationale),
 		"alternatives": strings.TrimSpace(observation.Alternatives),
 		"consequences": strings.TrimSpace(observation.Consequences),
-		"topic_key":    strings.TrimSpace(observation.Topic),
+		"topic_key":    topic,
 	}
 	digest, err := ContentHash("observations", content)
 	if err != nil {
@@ -251,19 +252,38 @@ func (s *Store) RecordObservation(ctx context.Context, session, kind string,
 	if confidence == "" {
 		confidence = "confirmed"
 	}
+	recordID := newID(s.Now())
 	record := map[string]any{
 		"kind": kind, "title": title, "body": body,
 		"rationale":    content["rationale"],
 		"alternatives": content["alternatives"],
 		"consequences": content["consequences"],
 		"topic_key":    content["topic_key"],
-		"id":           newID(s.Now()),
+		"id":           recordID,
 		"session_id":   session, "agent_id": s.AgentID, "source": "agent",
 		"confidence": confidence, "status": "active", "duplicate_count": 1,
 		"last_seen_at": timestamp, "content_hash": digest,
 		"created_at": timestamp, "updated_at": timestamp,
 	}
-	if touchErr := s.touch(ctx, s.aliasPath("observations"), record); touchErr != nil {
+	operations := []any{}
+	if kind == "decision" {
+		// The absence check and the insert share one transaction, so a decision
+		// inserted by another writer before this transaction is seen and the
+		// insertion rolls back instead of leaving two active ones.
+		operations = append(operations, map[string]any{
+			"op":   "assert_absent",
+			"path": s.aliasPath("observations"),
+			"where": []string{
+				"kind=decision", "topic_key=" + topic, "status=active",
+			},
+			"message": "ya hay una decisión activa para el tema '" + topic +
+				"'; sustitúyela con resource=decision antes de crear otra",
+		})
+	}
+	operations = append(operations, map[string]any{
+		"op": "touch", "path": s.aliasPath("observations"), "data": record,
+	})
+	if touchErr := s.batch(ctx, operations); touchErr != nil {
 		var contract *Error
 		if !errors.As(touchErr, &contract) || contract.Code != codeConstraint {
 			return "", touchErr

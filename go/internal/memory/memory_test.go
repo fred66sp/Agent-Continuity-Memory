@@ -2,8 +2,10 @@ package memory
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -334,6 +336,166 @@ func TestRecallFoldingAndRelaxation(t *testing.T) {
 	}
 	if _, err := store.Recall(ctx, "suite-a", "...", 10); errorCode(t, err) != codeUsage {
 		t.Fatalf("empty query must be E_USAGE, got %v", err)
+	}
+}
+
+func TestDecisionOneActivePerTopic(t *testing.T) {
+	store := tempStore(t)
+	ctx := context.Background()
+	if _, err := store.Start(ctx, "suite-a", ""); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	capture := func(title, body, rationale string) (string, error) {
+		t.Helper()
+		return store.RecordObservation(ctx, "suite-a", "decision", Observation{
+			Title: title, Body: body, Topic: "unico/tema", Rationale: rationale,
+		})
+	}
+	if result, err := capture("Decisión única", "Se adopta X.", "motivo"); err != nil ||
+		result != "created" {
+		t.Fatalf("first decision: result=%q err=%v", result, err)
+	}
+	firstID := observationID(t, store, "Decisión única")
+
+	if _, err := capture("Decisión duplicada", "Se adopta Y.", "otro motivo"); errorCode(t, err) != codeConstraint {
+		t.Fatalf("second decision on the same topic: got %v, want E_CONSTRAINT", err)
+	} else {
+		var contract *Error
+		switch {
+		case !errors.As(err, &contract):
+			t.Errorf("refusal: got %v, want a contract error", err)
+		case !strings.Contains(contract.Message, "resource=decision"):
+			t.Errorf("refusal message: got %q, want a resource=decision hint",
+				contract.Message)
+		}
+	}
+	active := tableRows(t, store, "observations", "kind=decision", "topic_key=unico/tema",
+		"status=active")
+	if len(active) != 1 || valuesID(active[0]) != firstID {
+		t.Fatalf("active decisions after the refusal: got %d, want only %s",
+			len(active), firstID)
+	}
+
+	result, newID, err := store.ReplaceDecision(ctx, firstID, Observation{
+		Title: "Decisión única v2", Body: "Se adopta X2.", Rationale: "motivo revisado",
+	})
+	if err != nil || result != "created" || newID == "" {
+		t.Fatalf("replace decision: result=%q new=%q err=%v", result, newID, err)
+	}
+	active = tableRows(t, store, "observations", "kind=decision", "topic_key=unico/tema",
+		"status=active")
+	if len(active) != 1 || valuesID(active[0]) != newID {
+		t.Errorf("active decisions after the replace: got %d, want only %s",
+			len(active), newID)
+	}
+}
+
+func TestSchemaRejectsDuplicateActiveDecision(t *testing.T) {
+	store := tempStore(t)
+	ctx := context.Background()
+	if _, err := store.Start(ctx, "suite-a", ""); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	db := testDBPath()
+	insert := `INSERT INTO observations
+  (id, session_id, agent_id, source, kind, title, body, rationale, topic_key,
+   confidence, status, duplicate_count, last_seen_at, content_hash,
+   created_at, updated_at)
+  VALUES ('%s', 'suite-a', 'go-test', 'agent', 'decision', '%s', 'cuerpo',
+          'motivo', 'esquema/tema', 'confirmed', 'active', 1,
+          '2026-01-01T00:00:00Z', 'sha256:%s', '2026-01-01T00:00:00Z',
+          '2026-01-01T00:00:00Z');`
+	testSQLite(t, db, fmt.Sprintf(insert, "dup-a", "primera", strings.Repeat("a", 64)))
+	// Direct SQL bypasses assert_absent: the rejection must come from the index.
+	output, err := exec.Command("sqlite3", db,
+		fmt.Sprintf(insert, "dup-b", "segunda", strings.Repeat("b", 64))).CombinedOutput()
+	if err == nil {
+		t.Fatalf("the schema accepted a second active decision: %s", output)
+	}
+	if !strings.Contains(string(output), "UNIQUE constraint failed: observations.topic_key") {
+		t.Errorf("unexpected error: %s", output)
+	}
+}
+
+func TestRecallTruncated(t *testing.T) {
+	store := tempStore(t)
+	ctx := context.Background()
+	if _, err := store.Start(ctx, "suite-a", ""); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	timestamp := store.now()
+	const total = 1001
+	operations := make([]any, 0, total)
+	for index := 0; index < total; index++ {
+		digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(fmt.Sprintf("truncado %d", index))))
+		operations = append(operations, map[string]any{
+			"op": "touch", "path": store.aliasPath("observations"),
+			"data": map[string]any{
+				"id": newID(store.Now()), "session_id": "suite-a", "agent_id": "go-test",
+				"source": "agent", "kind": "learning",
+				"title": fmt.Sprintf("Truncado %d", index), "body": "cuerpo truncado",
+				"confidence": "confirmed", "status": "active", "duplicate_count": 1,
+				"last_seen_at": timestamp, "content_hash": digest,
+				"created_at": timestamp, "updated_at": timestamp,
+			},
+		})
+	}
+	if err := store.batch(ctx, operations); err != nil {
+		t.Fatalf("insert %d observations: %v", total, err)
+	}
+
+	const limit = 50
+	result, err := store.Recall(ctx, "suite-a", "truncado", limit)
+	if err != nil {
+		t.Fatalf("recall: %v", err)
+	}
+	if !result.Truncated {
+		t.Errorf("truncated: got false, want true")
+	}
+	if len(result.Results) != limit {
+		t.Errorf("results: got %d, want %d", len(result.Results), limit)
+	}
+	if result.Message == "" {
+		t.Errorf("message: got empty, want the truncation warning")
+	}
+}
+
+func TestBatchDeferredForeignKeyIsConstraint(t *testing.T) {
+	store := tempStore(t)
+	ctx := context.Background()
+	if _, err := store.Start(ctx, "suite-a", ""); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	timestamp := store.now()
+	observation := func(session, title string) map[string]any {
+		return map[string]any{
+			"id": newID(store.Now()), "session_id": session, "agent_id": "go-test",
+			"source": "agent", "kind": "learning",
+			"title": title, "body": "cuerpo",
+			"confidence": "confirmed", "status": "active", "duplicate_count": 1,
+			"last_seen_at": timestamp,
+			"content_hash": fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(title))),
+			"created_at":   timestamp, "updated_at": timestamp,
+		}
+	}
+	touch := func(data map[string]any) []any {
+		return []any{map[string]any{
+			"op": "touch", "path": store.aliasPath("observations"), "data": data,
+		}}
+	}
+
+	err := store.batch(ctx, touch(observation("sesion-inexistente", "Clave foránea rota")))
+	if code := errorCode(t, err); code != codeConstraint {
+		t.Fatalf("deferred foreign key: got %q (%v), want E_CONSTRAINT", code, err)
+	}
+	if rows := tableRows(t, store, "observations", "title=Clave foránea rota"); len(rows) != 0 {
+		t.Errorf("observations after the refused batch: got %d, want 0", len(rows))
+	}
+	if err := store.batch(ctx, touch(observation("suite-a", "Conexión utilizable"))); err != nil {
+		t.Fatalf("batch after the refused one: %v", err)
+	}
+	if rows := tableRows(t, store, "observations", "title=Conexión utilizable"); len(rows) != 1 {
+		t.Errorf("follow-up batch: got %d rows, want 1", len(rows))
 	}
 }
 

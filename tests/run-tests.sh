@@ -356,6 +356,27 @@ else
   ko "acm no modifica las filas de meta" "antes=$meta_before despues=$meta_after"
 fi
 
+# --- Caso 20: el fixture de benchmark respeta el esquema -------------------
+mkdir -p "$tmp/fixture"
+fixture_db="$tmp/fixture/memory.db"
+if python3 "$example_dir/tools/gen-fixture.py" --db "$fixture_db" \
+     --observations 10000 --sessions 100 >/dev/null 2>"$tmp/fixture.err"; then
+  fixture_dups=$(sqlite3 "$fixture_db" \
+    "SELECT count(*) FROM (SELECT topic_key FROM observations
+       WHERE kind='decision' AND status='active'
+       GROUP BY topic_key HAVING count(*) > 1);")
+  fixture_dangling=$(sqlite3 "$fixture_db" \
+    "SELECT count(*) FROM observations
+       WHERE status='superseded' AND superseded_by IS NULL;")
+  if [ "$fixture_dups" -eq 0 ] && [ "$fixture_dangling" -eq 0 ]; then
+    ok "gen-fixture respeta una decisión activa por tema y la cadena de sustitución"
+  else
+    ko "gen-fixture respeta el esquema" "duplicados=$fixture_dups huérfanas=$fixture_dangling"
+  fi
+else
+  ko "gen-fixture genera una base válida" "$(tail -1 "$tmp/fixture.err")"
+fi
+
 # --- Resultado -------------------------------------------------------------
 printf '\n%d ok, %d fallos\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]

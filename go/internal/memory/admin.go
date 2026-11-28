@@ -619,8 +619,9 @@ func (s *Store) replaceObservation(ctx context.Context, previous Row, change Obs
 				"'; sustitúyela primero",
 		})
 	}
+	// The previous row is superseded before the replacement is inserted: the
+	// partial unique index on active decisions forbids two at any point.
 	operations = append(operations,
-		map[string]any{"op": "touch", "path": s.aliasPath("observations"), "data": record},
 		map[string]any{
 			"op": "write", "path": s.aliasPath("observations") + "/" + targetID,
 			"if_match": previous.ETag,
@@ -629,6 +630,7 @@ func (s *Store) replaceObservation(ctx context.Context, previous Row, change Obs
 				"updated_at": timestamp,
 			},
 		},
+		map[string]any{"op": "touch", "path": s.aliasPath("observations"), "data": record},
 	)
 	if err := s.batch(ctx, operations); err != nil {
 		var contract *Error

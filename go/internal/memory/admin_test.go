@@ -868,7 +868,7 @@ func TestAdminDecisionTransaction(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 	if _, err := store.RecordObservation(ctx, "suite-a", "decision", Observation{
-		Title: "Decisión objetivo", Body: "Se adopta X.", Topic: "tx/tema",
+		Title: "Decisión objetivo", Body: "Se adopta X.", Topic: "tx/base",
 		Rationale: "motivo",
 	}); err != nil {
 		t.Fatalf("target decision: %v", err)
@@ -904,7 +904,8 @@ func TestAdminDecisionTransaction(t *testing.T) {
 	defer func() { store.db = sqliteStore{} }()
 
 	_, _, err := store.ReplaceDecision(ctx, targetID, Observation{
-		Title: "Decisión objetivo v2", Body: "Se adopta X2.", Rationale: "motivo",
+		Title: "Decisión objetivo v2", Body: "Se adopta X2.", Topic: "tx/tema",
+		Rationale: "motivo",
 	})
 	var contract *Error
 	if !errors.As(err, &contract) || contract.Code != codeConstraint ||
@@ -912,12 +913,12 @@ func TestAdminDecisionTransaction(t *testing.T) {
 		t.Fatalf("replace with a competing active decision: got %v", err)
 	}
 	target, err := store.GetObservation(ctx, targetID)
-	if err != nil || target.Status != "active" {
+	if err != nil || target.Status != "active" || target.TopicKey != "tx/base" {
 		t.Errorf("target after the refused batch: got %+v err=%v", target, err)
 	}
 	active, err := store.ListDecisions(ctx, "active", "tx/tema", 10, "")
-	if err != nil || len(active.Items) != 2 {
-		t.Errorf("active decisions after the refused batch: got %d err=%v, want 2",
+	if err != nil || len(active.Items) != 1 {
+		t.Errorf("active decisions after the refused batch: got %d err=%v, want 1",
 			len(active.Items), err)
 	}
 }
@@ -987,29 +988,6 @@ func TestAdminReplaceDecisionConcurrent(t *testing.T) {
 	target, err := store.GetObservation(ctx, targetID)
 	if err != nil || target.Status != "superseded" {
 		t.Errorf("target after the race: got %+v err=%v", target, err)
-	}
-}
-
-func TestDecisionCaptureKeepsConvention(t *testing.T) {
-	store := tempStore(t)
-	ctx := context.Background()
-	if _, err := store.Start(ctx, "suite-a", ""); err != nil {
-		t.Fatalf("start: %v", err)
-	}
-	for index, title := range []string{"Primera decisión", "Segunda decisión"} {
-		if result, err := store.RecordObservation(ctx, "suite-a", "decision", Observation{
-			Title: title, Body: fmt.Sprintf("Se adopta X%d.", index),
-			Topic: "capture/tema", Rationale: "motivo",
-		}); err != nil || result != "created" {
-			t.Fatalf("capture %d: result=%q err=%v", index, result, err)
-		}
-	}
-	// DESIGN §5.4: one active decision per topic is a skill convention, not a
-	// storage restriction. The capture keeps its previous behavior and the
-	// skill verifies/reconciles after writing.
-	active, err := store.ListDecisions(ctx, "active", "capture/tema", 10, "")
-	if err != nil || len(active.Items) != 2 {
-		t.Errorf("active decisions: got %d err=%v, want the 2 captured", len(active.Items), err)
 	}
 }
 
@@ -1303,5 +1281,43 @@ func TestInitMigrateRejectsUnknownVersion(t *testing.T) {
 	}
 	if signature := historySignature(t, db); signature != newHistorySignature {
 		t.Errorf("history table changed: got %q, want %q", signature, newHistorySignature)
+	}
+}
+
+func TestInitMigrateRejectsDuplicateDecisions(t *testing.T) {
+	store := tempStore(t)
+	ctx := context.Background()
+	if _, err := store.Start(ctx, "suite-a", ""); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	db := testDBPath()
+	testSQLite(t, db, "DROP INDEX ux_observations_active_decision;")
+	for index, title := range []string{"Duplicada A", "Duplicada B"} {
+		testSQLite(t, db, fmt.Sprintf(`INSERT INTO observations
+  (id, session_id, agent_id, source, kind, title, body, rationale, topic_key,
+   confidence, status, duplicate_count, last_seen_at, content_hash,
+   created_at, updated_at)
+  VALUES ('dup-%d', 'suite-a', 'go-test', 'agent', 'decision', '%s', 'se adopta',
+          'motivo', 'dup/tema', 'confirmed', 'active', 1,
+          '2026-01-01T00:00:00Z', 'sha256:%064x', '2026-01-01T00:00:00Z',
+          '2026-01-01T00:00:00Z');`, index, title, index+1))
+	}
+
+	output, err := runInitMigrate(t)
+	if err == nil {
+		t.Fatalf("--migrate accepted duplicate active decisions: %s", output)
+	}
+	if !strings.Contains(output, "más de una decisión activa") {
+		t.Errorf("unexpected migration error: %s", output)
+	}
+	if rows := strings.TrimSpace(testSQLite(t, db,
+		`SELECT count(*) FROM observations WHERE kind='decision'
+		 AND topic_key='dup/tema' AND status='active';`)); rows != "2" {
+		t.Errorf("duplicate decisions after the refused migration: got %s, want 2", rows)
+	}
+	if index := strings.TrimSpace(testSQLite(t, db,
+		`SELECT count(*) FROM sqlite_master WHERE type='index'
+		 AND name='ux_observations_active_decision';`)); index != "0" {
+		t.Errorf("migration created the unique index despite duplicates")
 	}
 }

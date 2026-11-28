@@ -125,6 +125,9 @@ type queryer interface {
 
 func (s sqliteStore) find(ctx context.Context, db *sql.DB, args []string) (json.RawMessage, error) {
 	var path, order string
+	// findCap leaves one row over the recall cap, so a full page can be told
+	// apart from a truncated one; the default stays the cap itself.
+	const findCap = 1001
 	limit := 1000
 	var wheres []string
 	for i := 0; i < len(args); i++ {
@@ -138,7 +141,7 @@ func (s sqliteStore) find(ctx context.Context, db *sql.DB, args []string) (json.
 			if err != nil || number < 1 {
 				return nil, errorf(codeUsage, "--limit no válido %q", args[i])
 			}
-			limit = min(number, 1000)
+			limit = min(number, findCap)
 		case "--where":
 			i++
 			if i >= len(args) {
@@ -309,6 +312,11 @@ func (s sqliteStore) batch(ctx context.Context, db *sql.DB, args []string) (json
 			_ = tx.Rollback()
 		}
 	}()
+	// Foreign keys are checked at COMMIT, so a batch can write a row whose
+	// superseded_by names a row it inserts later; UNIQUE stays per statement.
+	if _, err := tx.ExecContext(ctx, "PRAGMA defer_foreign_keys = ON"); err != nil {
+		return nil, classify(err, "diferir claves foráneas")
+	}
 	for _, item := range items {
 		table, key, err := parsePath(item.Path)
 		if err != nil {
@@ -356,7 +364,14 @@ func (s sqliteStore) batch(ctx context.Context, db *sql.DB, args []string) (json
 		committed = true
 		return json.RawMessage(`{}`), nil
 	}
+	// A COMMIT refused by a deferred foreign key is fully rolled back, so the
+	// outcome is a known constraint, not an unknown commit.
 	if err := tx.Commit(); err != nil {
+		var contract *Error
+		if errors.As(classify(err, "confirmar lote"), &contract) &&
+			contract.Code == codeConstraint {
+			return nil, contract
+		}
 		return nil, commitUnknown(err)
 	}
 	committed = true
