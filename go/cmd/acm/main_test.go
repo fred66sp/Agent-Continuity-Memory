@@ -117,6 +117,35 @@ func TestVersion(t *testing.T) {
 	}
 }
 
+func TestStartHelp(t *testing.T) {
+	base := newBase(t)
+	stdout, stderr, code := base.run(t, "", "start", "--help")
+	if code != 0 || stderr != "" || !strings.Contains(stdout, "--session") {
+		t.Errorf("start --help: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+func TestStartClosedSessionNamesTheFlag(t *testing.T) {
+	base := newBase(t)
+	if _, stderr, code := base.run(t, "", "start", "--session", "closed-start"); code != 0 {
+		t.Fatalf("start: code=%d stderr=%s", code, stderr)
+	}
+	if _, code := base.aif(t,
+		`{"aif":"0.2","operation":"close","input":{"session":"closed-start","summary":"ciclo cerrado"}}`); code != 0 {
+		t.Fatalf("close: code=%d", code)
+	}
+	// La identidad se hereda de OPENCODE_SESSION_ID: el mensaje debe nombrar el flag.
+	base.env = append(withoutEnv(base.env, "OPENCODE_SESSION_ID"), "OPENCODE_SESSION_ID=closed-start")
+	response, code := base.aif(t,
+		`{"aif":"0.2","operation":"checkpoint","input":{"state":"x","next_steps":"y"}}`)
+	if code != 4 || response["result"] != "denied" {
+		t.Fatalf("checkpoint on closed session: code=%d response=%v", code, response)
+	}
+	if reason, _ := response["reason"].(string); !strings.Contains(reason, "--session") {
+		t.Errorf("el mensaje no nombra el flag: %q", reason)
+	}
+}
+
 func TestStartMarkdown(t *testing.T) {
 	base := newBase(t)
 	stdout, stderr, code := base.run(t, "", "start", "--session", "start-a", "--goal", "migrar")

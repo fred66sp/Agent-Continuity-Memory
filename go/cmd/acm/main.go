@@ -97,6 +97,13 @@ func runStart(ctx context.Context, args []string, stdout, stderr io.Writer,
 	goal := flags.String("goal", "", "objetivo de la sesión")
 	session := flags.String("session", "", "identificador de sesión")
 	if err := flags.Parse(args); err != nil {
+		// -h/--help no es un uso inválido: la ayuda de start es su propia salida.
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintln(stdout, "Uso: acm start [--goal G] [--session S]")
+			flags.SetOutput(stdout)
+			flags.PrintDefaults()
+			return 0
+		}
 		return startFailure(stdout, &memory.Error{Code: "E_USAGE", Message: err.Error()})
 	}
 	if flags.NArg() > 0 {

@@ -155,6 +155,14 @@ func (s *Store) loadSession(ctx context.Context, session string) (Session, strin
 	}, found[0].ETag, nil
 }
 
+// closedSession refuses to open a session that is not open. The identity
+// usually comes from OPENCODE_SESSION_ID, so the flag that fixes it is named:
+// repeating the command with the same inherited value fails the same way.
+func closedSession(session, status string) error {
+	return errorf(codeConstraint,
+		"la sesión '%s' está %s; ábrela con `acm start --session <otro>`", session, status)
+}
+
 // OpenSession requires an open session: a closed one is a state refusal.
 func (s *Store) OpenSession(ctx context.Context, session string) (Session, error) {
 	loaded, _, err := s.loadSession(ctx, session)
@@ -162,9 +170,7 @@ func (s *Store) OpenSession(ctx context.Context, session string) (Session, error
 		return Session{}, err
 	}
 	if loaded.Status != "open" {
-		return Session{}, errorf(codeConstraint,
-			"la sesión '%s' está %s, no abierta; usa otro identificador con `acm start`",
-			session, loaded.Status)
+		return Session{}, closedSession(session, loaded.Status)
 	}
 	return loaded, nil
 }
@@ -590,8 +596,7 @@ func (s *Store) startExisting(ctx context.Context, session string) (string, erro
 	}
 	values := found[0].Values()
 	if values["status"] != "open" {
-		return "", errorf(codeConstraint,
-			"la sesión '%s' está %s; usa otro identificador", session, values["status"])
+		return "", closedSession(session, values["status"])
 	}
 	parts := []string{"Sesión restaurada."}
 	stored := strings.TrimSpace(values["goal"])
