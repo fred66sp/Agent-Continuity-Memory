@@ -3,7 +3,7 @@ module github.com/fred66sp/agent-continuity-memory
 go 1.27
 
 require (
-	github.com/fred66sp/agent-interaction-forms v0.0.0-20261126181707-9889d444d69f
+	github.com/fred66sp/agent-interaction-forms v0.0.0-20261128120522-88672020b6bd
 	golang.org/x/text v0.43.0
 	modernc.org/sqlite v1.62.0
 )

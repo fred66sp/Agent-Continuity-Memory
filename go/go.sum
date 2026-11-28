@@ -2,6 +2,8 @@ github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2
 github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBAzKYoSX9sFI=
 github.com/fred66sp/agent-interaction-forms v0.0.0-20261126181707-9889d444d69f h1:VQ9yRHpNmcxlg3vZTJ1Aga0mTKwTPzmpWnzkHlHxR4o=
 github.com/fred66sp/agent-interaction-forms v0.0.0-20261126181707-9889d444d69f/go.mod h1:QDR0swQfvewryZJJcotgzQ3zl+vTrt3oiZ5UqRXDLkA=
+github.com/fred66sp/agent-interaction-forms v0.0.0-20261128120522-88672020b6bd h1:/HcenffslQyQG7sWl2Z6T/84D7/TIf0qUkRHHqvJ+30=
+github.com/fred66sp/agent-interaction-forms v0.0.0-20261128120522-88672020b6bd/go.mod h1:QDR0swQfvewryZJJcotgzQ3zl+vTrt3oiZ5UqRXDLkA=
 github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50 h1:PlNWJRxu5APSV0pWqfIsZ0qt9OOGHSWfZQ4zvx+WgWs=
 github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50/go.mod h1:yUo1AMMpsPIDFGuwDK8nLcf8+vvAd5l2O6JDZ6hpwrM=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
