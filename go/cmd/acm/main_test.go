@@ -222,23 +222,29 @@ func TestExecutedAndConsolidated(t *testing.T) {
 	}
 }
 
-func TestDeniedAfterClose(t *testing.T) {
+func TestRecordingAfterCloseIsAllowed(t *testing.T) {
 	base := newBase(t)
-	if _, stderr, code := base.run(t, "", "start", "--session", "aif-denied"); code != 0 {
+	if _, stderr, code := base.run(t, "", "start", "--session", "aif-closed"); code != 0 {
 		t.Fatalf("start: code=%d stderr=%s", code, stderr)
 	}
 	closed, code := base.aif(t,
-		`{"aif":"0.2","operation":"close","input":{"session":"aif-denied","summary":"ciclo cerrado"}}`)
+		`{"aif":"0.2","operation":"close","input":{"session":"aif-closed","summary":"ciclo cerrado"}}`)
 	if code != 0 || closed["result"] != "executed" {
 		t.Fatalf("close: code=%d response=%v", code, closed)
 	}
 	response, code := base.aif(t,
-		`{"aif":"0.2","operation":"learning","input":{"session":"aif-denied","title":"T","body":"B"}}`)
-	if code != 4 || response["result"] != "denied" {
-		t.Fatalf("denied: code=%d response=%v", code, response)
+		`{"aif":"0.2","operation":"learning","input":{"session":"aif-closed","title":"T","body":"B"}}`)
+	if code != 0 || response["result"] != "executed" {
+		t.Fatalf("recording after close: code=%d response=%v", code, response)
 	}
-	if reason, _ := response["reason"].(string); reason == "" {
-		t.Errorf("denied without reason: %v", response)
+	outcome := response["outcome"].(map[string]any)
+	if outcome["result"] != "created" || outcome["session"] != "aif-closed" {
+		t.Errorf("created outcome: %v", outcome)
+	}
+	// The closed session is provenance: the row stays linked to it.
+	query := "SELECT count(*) FROM observations WHERE title='T' AND session_id='aif-closed'"
+	if got := base.count(t, query); got != 1 {
+		t.Errorf("observation linked to closed session: got %d, want 1", got)
 	}
 }
 
