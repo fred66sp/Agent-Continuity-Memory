@@ -108,7 +108,7 @@
       "type": "backend",
       "label": "1 · Iniciar",
       "sublabel": "meta · sesión",
-      "tag": "project_key",
+      "tag": "abre o restaura",
       "width": 118
     },
     {
@@ -224,13 +224,13 @@
     },
     {
       "id": "ajena",
-      "lane": "guardas",
-      "col": 2,
-      "type": "security",
-      "label": "project_key ajeno",
-      "sublabel": "base de otro proyecto",
-      "tag": "detente",
-      "icon": "stop",
+      "lane": "memoria",
+      "col": 0,
+      "type": "database",
+      "label": "Base ajena",
+      "sublabel": "clave sin comparar",
+      "tag": "no se detecta",
+      "icon": "none",
       "width": 118
     },
     {
@@ -301,11 +301,10 @@
     },
     {
       "id": "otra-base",
-      "from": "trabajar",
+      "from": "iniciar",
       "to": "ajena",
-      "label": "clave distinta",
-      "variant": "security",
-      "role": "return"
+      "label": "sin verificar",
+      "variant": "dashed"
     },
     {
       "id": "captura",
@@ -398,9 +397,9 @@
       "dot": "cyan",
       "title": "Reanudar con contexto acotado",
       "items": [
-        "Antes de escribir, el binario confirma meta y project_key; si la base no existe, E_NOT_FOUND remite a init.sh y no la crea",
+        "`acm start` abre la sesión o la restaura; `project_key` identifica la base y no se compara con nada, así que una copia de otro proyecto no se detecta. Si la base no existe, E_NOT_FOUND remite a init.sh y no la crea",
         "El conjunto de reanudación son cuatro lecturas filtradas: checkpoint activo, observaciones de la sesión, decisiones activas y preferencias activas",
-        "La reanudación la resuelve `acm start` en una sola invocación; el coste medido de una sesión de continuidad es de 21 invocaciones y 22.9k tokens (n=1, declarado en el README)"
+        "La reanudación la resuelve `acm start` en una sola invocación; el coste de 21 invocaciones y 22.9k tokens es una cifra declarada de una medición puntual (n=1), sin evidencia reproducible en el repositorio"
       ]
     },
     {
@@ -416,7 +415,7 @@
       "dot": "emerald",
       "title": "Cerrar con un siguiente paso",
       "items": [
-        "Un checkpoint registra goal, state, next_steps, files y open_questions; next_steps no puede estar vacío y solo uno queda activo por sesión",
+        "Un checkpoint registra goal, state, next_steps, files y open_questions; next_steps es opcional (por defecto, «ninguno») y solo uno queda activo por sesión",
         "La sustitución de una decisión va en un batch: una transacción BEGIN IMMEDIATE que inserta la nueva y marca la anterior superseded con superseded_by",
         "E_COMMIT_UNKNOWN se reconcilia leyendo por id o por content_hash; no se reintenta a ciegas"
       ]

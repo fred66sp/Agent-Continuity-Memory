@@ -58,7 +58,7 @@
       "id": "binario-acm",
       "type": "frontend",
       "label": "Binario acm (AIF 0.2)",
-      "sublabel": "start · aif · --version",
+      "sublabel": "start · aif · doctor · --version",
       "pos": [
         40,
         140
@@ -86,7 +86,7 @@
       "id": "formas-dbai",
       "type": "external",
       "label": "Operaciones AIF",
-      "sublabel": "diez operaciones de memoria",
+      "sublabel": "trece operaciones de memoria",
       "pos": [
         40,
         240

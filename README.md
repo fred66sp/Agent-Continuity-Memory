@@ -15,16 +15,18 @@ en [docs/decisions/](docs/decisions/). La documentación web navegable del
 producto —índice, arquitectura y ciclo de continuidad— está en
 [docs/web/index.html](docs/web/index.html).
 
-El adaptador Python `tools/acm.py` se retiró el 2026-11-27; el binario Go es la
-única implementación de ACM. Ese mismo día ACM dejó de componerse sobre la CLI
-DB-AI y pasó a acceder a SQLite directamente. La referencia normativa del
-`content_hash` que produjo los goldens se conserva en
+ACM mantuvo hasta el 2026-11-27 un adaptador Python, `tools/acm.py`, que no forma
+parte del historial de este repositorio: su historial vive en
+database-virtual-filesystem (CHANGELOG, «Histórico»). Desde entonces el binario Go
+es la única implementación de ACM y accede a SQLite directamente. La referencia
+normativa del `content_hash` que produjo los goldens se conserva en
 [tools/content-hash.py](tools/content-hash.py).
 
 ## Interfaz: `start`, `aif`, `doctor` y `--version`
 
 El binario es un módulo Go independiente en [go/](go/): AIF 0.2 como biblioteca
-nativa y SQLite como único almacén. Tiene cuatro comandos y ninguna otra
+nativa y SQLite como único almacén. Tiene tres comandos (`start`, `aif` y
+`doctor`), la bandera `--version` y los alias `version` y `help`; ninguna otra
 superficie: no hay formularios, ni `submit`, ni comandos convencionales.
 
 ```text
@@ -102,7 +104,7 @@ retirados se rechaza en vez de simular una consolidación. Una sesión anterior 
 puede identificar con `inspect` y regularizar con `close`, siempre que se pase su
 `session` explícita.
 
-Una sesión previa se regulariza sin abrir otra sesión y sin tocar SQLite: `inspect`
+Una sesión previa se regulariza sin abrir otra sesión y sin SQL directo: `inspect`
 la localiza y `close` la cierra con su identificador. La base de prueba queda con
 las mismas sesiones, ahora cerradas.
 
@@ -119,17 +121,19 @@ sin `result`. Los códigos de salida son los del perfil CLI de AIF: `0` para
 `executed` y discovery, `2` para `input_needed` e `invalid`, `3` para
 `unknown_operation`, `unsupported_version` y `malformed_request`, `4` para
 `denied` y `1` para `failed`. Un `close` o un `checkpoint` sobre una sesión
-cerrada produce `denied`; una sesión inexistente produce `invalid` sobre el campo
-`session`.
+cerrada produce `denied`; una sesión inexistente produce `failed` con
+`E_NOT_FOUND` y código de salida `1`, no `invalid` sobre `session`.
 
 La validación también es la de AIF: si falta un dato obligatorio del formulario,
 la respuesta es `input_needed` con `missing`; si un valor no está en el conjunto
 cerrado, es `invalid` con el motivo; en ambos casos no se escribe nada. Un fallo
-del almacén conserva su código (por ejemplo `E_CONSTRAINT` o `E_COMMIT_UNKNOWN`)
-en un resultado `failed` y **no se reintenta automáticamente**: un
+del almacén conserva su código en el resultado: `E_CONSTRAINT` y `E_DENIED` se
+clasifican como `denied` (código de salida `4`), y `E_COMMIT_UNKNOWN` como
+`failed` con su código. Ninguno se reintenta automáticamente: un
 `E_COMMIT_UNKNOWN` significa que el resultado de la transacción es desconocido, y
 repetirla podría duplicar el efecto. Los reintentos por `E_CONFLICT` de la
-consolidación sí se hacen, hasta tres, porque releer el ETag es seguro.
+consolidación sí se hacen, tres intentos (dos reintentos), porque releer el ETag
+es seguro.
 
 `recall` busca en los recuerdos activos. Primero exige que aparezcan **todas** las
 palabras de la consulta; si no hay resultados, descarta palabras funcionales y,
@@ -137,7 +141,7 @@ con tres o más términos, acepta que falte uno y ordena por número de
 coincidencias. Cuando la relajación cambia la búsqueda, la respuesta lleva
 `"relaxed":true`. Si aun así no hay nada, devuelve `"count":0` y
 `"message":"sin resultados; prueba otras palabras clave"`. El `limit` va de 1 a
-100 (por defecto 10). La comparación usa casefold y NFC sin marcas combinantes.
+100 (por defecto 10). La comparación usa casefold y NFD sin marcas combinantes.
 
 `preference` distingue el origen: `origin` admite `human` o `agent`, y `human`
 solo se usa si la persona manifestó la preferencia expresamente; una preferencia
@@ -232,8 +236,10 @@ normativa y la herramienta con la que se generan los goldens de
 `go/internal/memory/testdata/`. La deduplicación exacta depende de que todos los
 productores calculen igual: un golden que difiera es un bloqueo, no un ajuste.
 
-El benchmark usa un fixture determinista de más de 10 000 observaciones y mide
-los objetivos M-ACM-01 a M-ACM-04 sobre SQLite directo:
+El benchmark usa un fixture determinista de más de 10 000 observaciones.
+`tests/benchmark.py` imita la capa de almacén en Python y no ejecuta el binario
+Go; las cifras publicadas de M-ACM-01 a M-ACM-04 son históricas, medidas con
+DB-AI.
 
 ```bash
 python3 tools/gen-fixture.py --db /tmp/acm/memory.db
@@ -243,13 +249,15 @@ python3 tests/benchmark.py --reps 20
 ## Métricas
 
 Comparación de una prueba puntual con el mismo modelo y una tarea equivalente;
-el adaptador AIF se midió antes de retirar la skill y los formularios.
+el adaptador AIF se midió antes de retirar la skill y los formularios. Ninguna
+fila tiene evidencia en el repositorio: son cifras declaradas de una medición
+puntual, no un artefacto reproducible.
 
-| Interfaz | Invocaciones | Fallos | Coste | Tokens |
-|---|---|---|---|---|
-| AIF 0.2 (formularios, retirada) | 21 en 50 s | 0 de `submit` | $0.0186 | 22.9k |
-| Convencional (`remember`/`search`, retirada) | 17 | — | $0.0140 | 12.7k |
-| Sin adaptador (DB-AI directo, histórico) | 31 | 6 errores | $0.0615 | 106k |
+| Interfaz | Invocaciones | Fallos | Coste | Tokens | Evidencia |
+|---|---|---|---|---|---|
+| AIF 0.2 (formularios, retirada) | 21 en 50 s | 0 de `submit` | $0.0186 | 22.9k | sin evidencia en el repositorio |
+| Convencional (`remember`/`search`, retirada) | 17 | — | $0.0140 | 12.7k | sin evidencia en el repositorio |
+| Sin adaptador (DB-AI directo, histórico) | 31 | 6 errores | $0.0615 | 106k | sin evidencia en el repositorio |
 
 Es `n=1`: una sola ejecución por variante. Sirve para justificar la interfaz,
 no para generalizar ni para prometer un ahorro. Con DB-AI directo el agente pagó
@@ -266,7 +274,7 @@ más tokens que la vía convencional.
 - `E_COMMIT_UNKNOWN` no se reintenta: el resultado de la transacción es
   desconocido y repetirla podría duplicar el efecto. Se informa como `failed`
   con su código. Los reintentos por `E_CONFLICT` de la consolidación sí se hacen,
-  hasta tres, porque releer el ETag es seguro.
+  tres intentos (dos reintentos), porque releer el ETag es seguro.
 - La deduplicación de checkpoints es global por `content_hash`: dos sesiones con
   el mismo objetivo, estado y pasos producen el mismo checkpoint y la segunda
   recibe el existente (`"result":"existing"`), no una fila nueva. Es una
@@ -284,10 +292,11 @@ copias, y la carpeta `skill/` de este ejemplo con su referencia de protocolos,
 que contenía el defecto del upsert en batch. El 2026-11-27 se retiró también la
 capa de formularios del adaptador Python (`form_id`, `submit`, los marcadores
 `acm-forms/`, los comandos con flags y `remember`/`search`): el binario Go
-conserva el núcleo y las garantías, y la interfaz pasa a `start`, `aif` y
-`--version`. Ese mismo día se retiró `tools/acm.py` del árbol y se eliminó la
-dependencia de la CLI DB-AI: el binario Go queda como única implementación y
-accede a SQLite directamente. Todo es recuperable por el historial de Git.
+conserva el núcleo y las garantías, y la interfaz pasa a `start`, `aif`, `doctor`
+y `--version`. Ese mismo día se eliminó la dependencia de la CLI DB-AI: el
+binario Go queda como única implementación y accede a SQLite directamente.
+`tools/acm.py` no está en el historial de este repositorio; su historial vive en
+database-virtual-filesystem (CHANGELOG, «Histórico»).
 
 Las páginas web de arquitectura y flujo de trabajo del ejemplo anterior se
 trasladaron a [`docs/web/`](docs/web/) y se adaptaron a la composición vigente

@@ -48,6 +48,14 @@ autorización del PO.
 - Re-registrar el contenido exacto de un recuerdo o una preferencia retirados
   devuelve `denied`/`E_CONSTRAINT` en vez de simular una consolidación sin fila
   activa.
+- La prueba de sesión cerrada se alinea con la regla de procedencia:
+  `TestRecordingAfterCloseIsAllowed` fija que un recuerdo posterior al `close`
+  responde `executed`/`created` y queda vinculado a la sesión cerrada.
+- La documentación retira la guardia `project_key` no implementada, corrige la
+  identidad de sesión, la procedencia histórica de las métricas sobre DB-AI y
+  las referencias a casos de suite inexistentes.
+- M-ACM-05 queda ratificada por el PO el 2026-11-28; la fecha anterior
+  (2026-11-20) era incorrecta.
 
 ## [0.1.0] - 2026-11-27
 

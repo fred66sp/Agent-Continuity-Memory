@@ -77,10 +77,10 @@ procedencia de cada fila.
 |---|---|---|
 | `schema_version` | `1` | versión del esquema para migraciones |
 | `project_key` | UUIDv7 generado al inicializar | identidad estable del proyecto |
-| `project_name` | etiqueta legible del proyecto | comprobación de que la base corresponde al proyecto |
+| `project_name` | etiqueta legible del proyecto | identificación humana; sin comprobación automática |
 | `created_at` | marca temporal de inicialización | procedencia de la base |
 
-La skill guarda el `project_key` esperado en su configuración de proyecto, fuera de la base, y lo compara con el valor de `meta`. Si no coincide, se detiene y no escribe: una base copiada desde otro proyecto no debe contaminar la memoria. `project_key` sobrevive a un cambio de nombre del directorio o del repositorio; `project_name` es la etiqueta humana y puede usarse como comprobación secundaria, pero no como identidad.
+`project_key` identifica la base y sobrevive a un cambio de nombre del directorio o del repositorio; no existe comparación automática contra un valor esperado, así que el binario no detecta una base copiada de otro proyecto (limitación conocida, 2026-11-28). `project_name` es la etiqueta humana.
 
 `meta` no tiene operación de escritura en el CLI: la inicialización y una migración futura se ejecutan fuera, con `sqlite3` y revisión del operador.
 
@@ -115,7 +115,7 @@ Tabla clave/valor de infraestructura, no de conocimiento. `id` es UUIDv7 y `name
 
 ### 4.3 `sessions`
 
-Registra la sesión de trabajo de ACM. `id` UUIDv7, `agent_id`, `source`, `goal`, `status`, `started_at`, `ended_at`, `summary` y marcas temporales. La sesión de ACM es una fila de memoria, no una sesión de sistema del CLI. Cada agente escribe en su propia sesión y no modifica la de otro; la recuperación puede leer checkpoints de sesiones anteriores del proyecto, aunque pertenezcan a otro agente, porque la continuidad es del proyecto y la procedencia queda registrada.
+Registra la sesión de trabajo de ACM. El `id` es el nombre dado por `--session` o `OPENCODE_SESSION_ID`; `agent_id`, `source`, `goal`, `status`, `started_at`, `ended_at`, `summary` y marcas temporales. UUIDv7 identifica observaciones, preferencias, checkpoints e historial de certeza, no la sesión. La sesión de ACM es una fila de memoria, no una sesión de sistema del CLI. Cada agente escribe en su propia sesión y no modifica la de otro; la recuperación puede leer checkpoints de sesiones anteriores del proyecto, aunque pertenezcan a otro agente, porque la continuidad es del proyecto y la procedencia queda registrada.
 
 La sesión se abre antes de escribir conocimiento y se cierra al terminar. Un cierre escribe `status`, `ended_at` y `summary` con ETag. El vínculo de un recuerdo con su sesión es procedencia, no permiso: un recuerdo o una preferencia posterior al cierre se vincula a la sesión cerrada, y una sesión inexistente sigue siendo un error. El CLI limita esos campos al cierre y al `checkpoint`; la inmutabilidad del resto es convención de la skill (§6.3).
 
@@ -302,7 +302,7 @@ CREATE INDEX ix_preferences_status ON preferences (status, created_at);
 | Restricción | Efecto observable | Origen |
 |---|---|---|
 | `TEXT NOT NULL PRIMARY KEY` | identidad única; sin NULL en la clave | SQLite |
-| FK `session_id → sessions(id)` | no se crea conocimiento huérfano; sesión inexistente devuelve `E_CONSTRAINT` | SQLite + módulo Go |
+| FK `session_id → sessions(id)` | no se crea conocimiento huérfano; sesión inexistente devuelve `E_NOT_FOUND` | SQLite + módulo Go |
 | FK `superseded_by` hacia el `id` de la misma tabla | la sustitución apunta a una fila existente | SQLite |
 | `UNIQUE(content_hash)` | dos capturas exactamente iguales no crean dos filas; la segunda devuelve `E_CONSTRAINT` | SQLite + módulo Go |
 | `UNIQUE(name)` en `meta` | una sola fila por clave de metadatos | SQLite |
@@ -407,11 +407,11 @@ El almacén no distingue “escribir solo al abrir y al cerrar”. El CLI aplica
 
 ### 8.1 Abrir y cerrar sesión
 
-1. Generar un UUIDv7 para la sesión.
+1. Usar como `id` de sesión el nombre dado por `--session` o `OPENCODE_SESSION_ID`; UUIDv7 identifica observaciones, preferencias, checkpoints e historial de certeza, no la sesión.
 2. `touch` en `sessions` con `agent_id`, `source`, `goal`, `started_at`, `status = 'open'` y marcas temporales.
 3. Verificar con `find` por `id` y conservar el ETag si se cerrará después.
 4. Al terminar, `write` sobre la sesión con `status = 'closed'`, `ended_at` y `summary`, usando el ETag vigente.
-5. Si la sesión se abandona, `status = 'abandoned'` y un checkpoint que explique el estado.
+5. El estado `abandoned` existe en el esquema y `inspect` lo filtra, pero ninguna operación lo produce: abandonar una sesión no está implementado.
 
 ### 8.2 Capturar una observación
 
@@ -558,7 +558,7 @@ Los topes son convenciones de la skill; el esquema no los impone. No hay proyecc
 | ETag desactualizado | el módulo compara `if_match` dentro de la transacción y devuelve `E_CONFLICT` | releer la fila; decidir con el estado nuevo; no reutilizar el ETag |
 | Varias filas en una transacción | `batch` revierte todo si una operación falla | usar un lote; no encadenar sobre filas creadas en el mismo lote |
 | Resultado de commit incierto | `E_COMMIT_UNKNOWN` no dice si el commit se aplicó | leer por `id` o buscar por `content_hash`; si el cambio está, verificar; si no, reintentar con el ETag vigente |
-| Contención | `E_BUSY` o `E_TIMEOUT` | reducir alcance; un reintento tras observar; no subir el plazo a ciegas |
+| Contención | `E_BUSY` | reducir alcance; un reintento tras observar; no subir el plazo a ciegas. `E_TIMEOUT` figura en el mapeo de salida pero no se emite |
 | Dos agentes en la misma fila | el ETag serializa la escritura | el segundo recibe conflicto; no hay actualización perdida |
 | Dos primeras capturas del mismo tema | no hay restricción única parcial | verificar después; si hay dos activas, marcar `needs_review` y reconciliar |
 | Sesión del sistema frente a sesión de ACM | son cosas distintas | usar la tabla `sessions`; la identidad de la sesión sale de `--session` o `OPENCODE_SESSION_ID` |
@@ -718,7 +718,7 @@ Las comprobaciones siguientes se ejecutaron sobre una base SQLite temporal fuera
 | Comprobación | Resultado observado |
 |---|---|
 | Aplicar el DDL de §4.8 | `sqlite3` termina con código 0 |
-| Listar tablas | aparecen `checkpoints`, `meta`, `observations`, `preferences`, `sessions` |
+| Listar tablas | aparecen `checkpoints`, `meta`, `observations`, `preferences`, `sessions` y, si la base incluye la tabla aditiva, `observation_confidence_history` |
 | `PRAGMA foreign_key_check` | no devuelve filas; código 0 |
 | `UNIQUE(content_hash)` con una segunda inserción | falla con `UNIQUE constraint failed`; código 19 de SQLite |
 | FK con `session_id` inexistente | falla con `FOREIGN KEY constraint failed`; código 19 de SQLite |
@@ -737,7 +737,7 @@ Las comprobaciones siguientes se ejecutaron sobre una base SQLite temporal fuera
 | `write` sin `if_match` | `E_USAGE`; no hay escritura ciega |
 | `touch` en `meta` | ninguna operación pública; metadatos de solo lectura |
 | Observación con `content_hash` repetido | `E_CONSTRAINT`; no crea segunda fila |
-| Observación con sesión inexistente | `E_CONSTRAINT`; no crea fila huérfana |
+| Observación con sesión inexistente | `E_NOT_FOUND`; no crea fila huérfana |
 | Decisión sin `rationale` | `E_CONSTRAINT`; no crea la fila |
 | Cierre con otra escritura fallida en el lote | rollback total; la sesión sigue abierta |
 
@@ -747,7 +747,7 @@ La comprobación confirma la regla de §4.1: con `id TEXT NOT NULL PRIMARY KEY`,
 
 - ACM está implementado en el árbol (`init.sh`, `go/` y escenarios) y se ejecutó. Las pruebas de esta sección miden el esquema y el almacén directo, no el cumplimiento espontáneo de cada convención de la skill.
 - `acm --version` imprime la versión del módulo y el commit; sin `ldflags`, `commit` es `dev`.
-- El rendimiento y el contexto se midieron sobre un fixture determinista de 10 240 observaciones y hardware declarado en [evidence-benchmark.md](../scenarios/evidence/evidence-benchmark.md): M-ACM-01, M-ACM-02 y M-ACM-04 se superan; M-ACM-03 se supera con `session_id` conocido y falla en frío por el guion sin sesión. M-ACM-05 se probó con dos agentes reales ([evidence-agents.md](../scenarios/evidence/evidence-agents.md)): 5 de 5 por evaluador delegado, ratificada por el PO el 2026-11-20. No es una prueba de producción.
+- El rendimiento y el contexto se midieron sobre un fixture determinista de 10 240 observaciones y hardware declarado en [evidence-benchmark.md](../scenarios/evidence/evidence-benchmark.md): M-ACM-01, M-ACM-02 y M-ACM-04 se superan; M-ACM-03 se supera con `session_id` conocido y falla en frío por el guion sin sesión. Son mediciones históricas sobre DB-AI y su re-medición sobre el binario Go está pendiente. M-ACM-05 se probó con dos agentes reales ([evidence-agents.md](../scenarios/evidence/evidence-agents.md)): 5 de 5 por evaluador delegado, ratificada por el PO el 2026-11-28. No es una prueba de producción.
 - No se probó `E_COMMIT_UNKNOWN` de forma provocada; el protocolo de §11 sigue el contrato y la suite cubre el camino con un commit simulado.
 - La primera captura simultánea de dos filas activas del mismo tema no se provocó: §5.4 sigue siendo razonamiento sobre ETag y transacción.
 
@@ -844,15 +844,15 @@ anterior para sus errores (`E_USAGE` 2, `E_NOT_FOUND` 3, `E_CONSTRAINT` 6,
 | Garantía de §5 y §11 | Guarda en el binario | Prueba |
 |---|---|---|
 | Hash canónico idéntico al de las bases existentes | `memory.ContentHash`: NFC, whitespace de Python (`\x1c-\x1f` incluidos), array compacto, sin escapado HTML ni de U+2028/2029, SHA-256 | `TestContentHashGoldens` (13 fixtures generados con `content-hash.py`) |
-| Deduplicación exacta | `RecordObservation` busca por `content_hash` antes de insertar; un `E_CONSTRAINT` por carrera se resuelve consolidando | `TestObservationDedupAndConsolidation`, caso 20 de la suite |
+| Deduplicación exacta | `RecordObservation` busca por `content_hash` antes de insertar; un `E_CONSTRAINT` por carrera se resuelve consolidando | `TestObservationDedupAndConsolidation` |
 | Consolidación con ETag | `consolidate` relee y reintenta como máximo 3 veces solo con `E_CONFLICT` | `TestObservationDedupAndConsolidation` |
 | Sin pérdida por carrera de preferencia | `SetPreference` arbitra por `UNIQUE(content_hash)` y devuelve `existing` | `TestPreferenceSupersession` |
 | Sustitución de preferencia | `touch` + `write` con `if_match` en un solo `batch` | `TestPreferenceSupersession` |
 | Checkpoint que sustituye al activo | `checkpointBatch` + `batch` atómico; un duplicado exacto es `existing` | `TestCheckpointSupersessionAndClose` |
-| Cierre con checkpoint final | `CloseSession`: checkpoint y cierre de sesión en el mismo `batch` | `TestCheckpointSupersessionAndClose`, caso 21 de la suite |
-| Estados de sesión | `OpenSession` exige `open`; una sesión cerrada es `denied` en AIF y `E_CONSTRAINT` en `start` | `TestCheckpointSupersessionAndClose`, `TestDeniedAfterClose` |
+| Cierre con checkpoint final | `CloseSession`: checkpoint y cierre de sesión en el mismo `batch` | `TestCheckpointSupersessionAndClose` |
+| Estados de sesión | `OpenSession` exige `open`; una sesión cerrada sigue vinculando recuerdos como procedencia, pero `close` y `checkpoint` responden `denied` y `start` responde `E_CONSTRAINT` | `TestCheckpointSupersessionAndClose`, `TestRecordingAfterCloseIsAllowed` |
 | Rollback de lote | el `batch` abre una transacción `BEGIN IMMEDIATE`; un fallo no deja la primera escritura | `TestBatchRollback` |
-| `E_COMMIT_UNKNOWN` sin reintento | el error de `batch` se propaga como `failed` con su código; no hay bucle de reintento alrededor | `TestCommitUnknownIsNotRetried` y caso 22 de la suite |
+| `E_COMMIT_UNKNOWN` sin reintento | el error de `batch` se propaga como `failed` con su código; no hay bucle de reintento alrededor | `TestCommitUnknownIsNotRetried` |
 | Búsqueda con casefold | `foldText`: casefold de `x/text`, NFD y sin marcas combinantes; relajación por términos significativos | `TestRecallFoldingAndRelaxation` |
 | UUIDv7 ordenable | `newID`: 48 bits de milisegundos, versión 7, variante 10 y 62 bits aleatorios | `TestUUIDv7Shape` |
 | Continuidad idéntica | `Start`, `Continuity` y `checkpointMarkdown` producen el Markdown compacto documentado en el README | `TestStartOpensAndRestores`, `TestStartMarkdown` |

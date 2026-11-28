@@ -1,6 +1,6 @@
 # Agent Continuity Memory (ACM) — PRD
 
-**Versión:** 0.2.0 · **Estado:** vigente · **Fecha:** 2026-11-19 · **Última revisión:** 2026-11-27 · **Diseño técnico:** [DESIGN.md](DESIGN.md)
+**Versión:** 0.2.0 · **Estado:** vigente · **Fecha:** 2026-11-19 · **Última revisión:** 2026-11-28 · **Diseño técnico:** [DESIGN.md](DESIGN.md)
 **Base:** SQLite local con acceso directo desde Go (`modernc.org/sqlite`). Histórico: hasta el 2026-11-27 se componía sobre la CLI DB-AI v0.2.0 (ADR-001).
 
 ## 1. Metadatos
@@ -10,7 +10,7 @@
 | Nombre | Agent Continuity Memory (ACM) |
 | Tipo | producto autónomo: CLI Go con AIF 0.2 integrado y SQLite local |
 | Versión | 0.2.0 |
-| Estado | en revisión: pasa a revisión del PO con métricas medidas (§18); decisiones §14 aplicadas |
+| Estado | vigente: veredictos en §7 y §17; brechas abiertas y re-medición pendiente en §14 y §18 |
 | Propietario | PO del proyecto |
 | Fecha | 2026-11-19 |
 | Base funcional | SQLite 3 con `modernc.org/sqlite`; esquema v1 |
@@ -101,17 +101,17 @@ Una sesión nueva recupera el checkpoint activo, las decisiones vigentes y las p
 
 ## 7. Métricas de éxito
 
-Las líneas base están medidas. M-ACM-01 a M-ACM-04 proceden de [evidence-benchmark.md](../scenarios/evidence/evidence-benchmark.md), sobre un fixture determinista de 10 240 observaciones; M-ACM-05, de [evidence-agents.md](../scenarios/evidence/evidence-agents.md), con dos agentes reales, y la base pequeña de [evidence-continuity.md](../scenarios/evidence/evidence-continuity.md). Los objetivos no cambian con la medición.
+Las líneas base de M-ACM-01 a M-ACM-04 son históricas: se midieron sobre DB-AI y proceden de [evidence-benchmark.md](../scenarios/evidence/evidence-benchmark.md), sobre un fixture determinista de 10 240 observaciones; su re-medición sobre el binario Go está pendiente. M-ACM-05 procede de [evidence-agents.md](../scenarios/evidence/evidence-agents.md), con dos agentes reales, y la base pequeña de [evidence-continuity.md](../scenarios/evidence/evidence-continuity.md). Los objetivos no cambian con la medición.
 
 | Métrica | Definición | Método | Fuente | Línea base | Objetivo | Plazo | Umbral de fracaso |
 |---|---|---|---|---|---|---|---|
-| M-ACM-01 Invocaciones por reanudación | número de invocaciones de recuperación desde el inicio de una reanudación hasta disponer de checkpoint activo, decisiones activas relevantes y preferencias aplicables | guion reproducible con una sesión previa, tres decisiones activas y dos preferencias; el arnés cuenta invocaciones | evidence-benchmark.md §8 | 5 en frío; 4 con `session_id` conocido (guion acotado) | ≤ 6 | ACM-05 | > 12 |
-| M-ACM-02 Latencia de recuperación p95 | percentil 95 del tiempo de pared por invocación de lectura en la reanudación, con fixture de 10 000 observaciones en disco local | 100 repeticiones; reloj del arnés; hardware declarado en el informe | evidence-benchmark.md §8 | p95 8,08 ms por invocación del guion acotado; 7,51 ms en las operaciones nuevas (n=800) | p95 ≤ 150 ms | ACM-05 | p95 > 500 ms |
-| M-ACM-03 Contexto consumido por reanudación | bytes de stdout acumulados por las invocaciones de M-ACM-01, convertidos a tokens con un factor de conversión declarado en el informe | el arnés suma stdout; excluye stderr; declara la aproximación | evidence-benchmark.md §2 y §8 | 1 444 tokens con `session_id` conocido (SUPERADO); 9 058 en frío y 19 660 con el guion completo anterior (FALLIDO) | ≤ 2 000 tokens | ACM-05 | > 6 000 tokens |
-| M-ACM-04 Coste de captura consolidada | invocaciones de almacén por observación o decisión consolidada, sin contar la recuperación de un duplicado exacto, incluida la verificación posterior | el arnés cuenta invocaciones del escenario de captura | evidence-benchmark.md §4 | 2 invocaciones por captura, con verificación posterior (10/10) | ≤ 3 | ACM-05 | > 6 |
-| M-ACM-05 Reanudación correcta | proporción de cinco preguntas de reanudación respondidas correctamente usando solo la memoria, sin conversación ni Git | evaluador humano con guion; contrasta respuestas con el estado del repositorio | evidence-agents.md | 5 de 5 por evaluador delegado; ratificada por el PO el 2026-11-20 | 5 de 5 | ACM-05 | < 4 de 5 |
+| M-ACM-01 Invocaciones por reanudación | número de invocaciones de recuperación desde el inicio de una reanudación hasta disponer de checkpoint activo, decisiones activas relevantes y preferencias aplicables | guion reproducible con una sesión previa, tres decisiones activas y dos preferencias; el arnés cuenta invocaciones | evidence-benchmark.md §8 (histórica, DB-AI) | 5 en frío; 4 con `session_id` conocido (guion acotado) | ≤ 6 | ACM-05 | > 12 |
+| M-ACM-02 Latencia de recuperación p95 | percentil 95 del tiempo de pared por invocación de lectura en la reanudación, con fixture de 10 000 observaciones en disco local | 100 repeticiones; reloj del arnés; hardware declarado en el informe | evidence-benchmark.md §8 (histórica, DB-AI) | p95 8,08 ms por invocación del guion acotado; 7,51 ms en las operaciones nuevas (n=800) | p95 ≤ 150 ms | ACM-05 | p95 > 500 ms |
+| M-ACM-03 Contexto consumido por reanudación | bytes de stdout acumulados por las invocaciones de M-ACM-01, convertidos a tokens con un factor de conversión declarado en el informe | el arnés suma stdout; excluye stderr; declara la aproximación | evidence-benchmark.md §2 y §8 (histórica, DB-AI) | 1 444 tokens con `session_id` conocido (SUPERADO); 9 058 en frío y 19 660 con el guion completo anterior (FALLIDO) | ≤ 2 000 tokens | ACM-05 | > 6 000 tokens |
+| M-ACM-04 Coste de captura consolidada | invocaciones de almacén por observación o decisión consolidada, sin contar la recuperación de un duplicado exacto, incluida la verificación posterior | el arnés cuenta invocaciones del escenario de captura | evidence-benchmark.md §4 (histórica, DB-AI) | 2 invocaciones por captura, con verificación posterior (10/10) | ≤ 3 | ACM-05 | > 6 |
+| M-ACM-05 Reanudación correcta | proporción de cinco preguntas de reanudación respondidas correctamente usando solo la memoria, sin conversación ni Git | evaluador delegado con guion; contrasta respuestas con el estado del repositorio; ratifica el PO | evidence-agents.md | 5 de 5 por un evaluador delegado; ratificada por el PO el 2026-11-28 | 5 de 5 | ACM-05 | < 4 de 5 |
 
-**M-ACM-03 depende del guion y se declara sin suavizarlo:** el guion acotado por `topic_key` y `pref_key` con `session_id` conocido cumple (1 444 tokens ≤ 2 000); el mismo guion en frío, sin sesión conocida, falla (9 058 tokens) porque la ventana de sesiones devuelve filas completas y no hay proyección (C-ACM-03). El objetivo permanece en 2 000 tokens. **M-ACM-05** se midió con dos agentes reales y un evaluador delegado: 5 de 5; ratificada como evaluación humana por el PO el 2026-11-20.
+**M-ACM-03 depende del guion y se declara sin suavizarlo:** el guion acotado por `topic_key` y `pref_key` con `session_id` conocido cumple (1 444 tokens ≤ 2 000); el mismo guion en frío, sin sesión conocida, falla (9 058 tokens) porque la ventana de sesiones devuelve filas completas y no hay proyección (C-ACM-03). El objetivo permanece en 2 000 tokens. **M-ACM-05** se midió con dos agentes reales: un evaluador delegado la puntuó 5 de 5 y el PO ratificó la evaluación el 2026-11-28.
 
 ## 8. Alcance de esta versión
 
@@ -385,7 +385,7 @@ Las líneas base están medidas. M-ACM-01 a M-ACM-04 proceden de [evidence-bench
 | Comando de versión | hecho observado | `acm --version` responde con la versión del módulo y el commit de compilación | hecho | no se puede confirmar la versión desplegada | `-ldflags` en la compilación; release sujeta a autorización del PO |
 | Engram como inspiración | decisión | Engram aporta vocabulario conceptual, no código que clonar | decisión | se desviaría el alcance hacia MCP o nube | revisión de fuentes; ACM no implementa MCP |
 | Memoria por proyecto | restricción aprobada | una base por proyecto, sin memoria global | decisión aprobada | se rompe el aislamiento | ruta `.agent-memory/memory.db`; `project_key` en `meta` |
-| UUIDv7 | restricción aprobada | cada fila usa UUIDv7 textual como PK | decisión aprobada | se pierde orden temporal y estabilidad de rutas | validación de esquema y generación por el productor |
+| UUIDv7 | restricción aprobada | cada fila de conocimiento usa UUIDv7 textual como PK; la sesión usa el nombre dado (brecha abierta en §14) | decisión aprobada | se pierde orden temporal y estabilidad de rutas | validación de esquema y generación por el productor |
 | Esquema v1 como contrato | restricción aprobada | ACM se apoya en el DDL de `schema.sql` | decisión aprobada | cambios incompatibles bloquean ACM | `schema_version` y migraciones manuales revisadas |
 
 ## 13. Riesgos y mitigaciones
@@ -401,7 +401,7 @@ Las líneas base están medidas. M-ACM-01 a M-ACM-04 proceden de [evidence-bench
 | Contexto inflado por filas completas | reanudación cara en tokens | impacto medio-alto | límites, divulgación progresiva, tope de cuerpo; propuesta C-ACM-03 | adaptador |
 | Commit incierto reconciliado mal | duplicado o pérdida de escritura | impacto alto | leer por identificador antes de reintentar; nunca reintentar a ciegas | adaptador |
 | Reloj y orden UUIDv7 | recencia incorrecta por desfase | impacto bajo-medio | UTC, UUIDv7 monótono, ventanas acotadas; no depender solo del identificador | ingeniería |
-| Base copiada entre proyectos | contaminación de memoria | impacto alto | `project_key` en `meta`; el CLI detiene si no coincide | operador y CLI |
+| Base copiada entre proyectos | contaminación de memoria | impacto alto | `project_key` en `meta` identifica la base; no hay comparación automática y una base copiada no se detecta (limitación conocida, 2026-11-28) | operador |
 
 ## 14. Preguntas abiertas y decisiones pendientes
 
@@ -415,6 +415,9 @@ Las líneas base están medidas. M-ACM-01 a M-ACM-04 proceden de [evidence-bench
 | ¿Se necesita copia de seguridad o restauración en el alcance? | el directorio no está en Git | PO | **Decidido (PO, 2026-11-19): fuera de alcance.** Un `cp` del `.sqlite` es suficiente; no se añade nada al MVP |
 | ¿El bootstrap es un `schema.sql` con runbook o un paso del ejemplo ACM-03? | afecta reproducibilidad e instalación | PO | **Decidido (PO, 2026-11-19, revisa la decisión previa):** `init.sh` crea memoria limpia por defecto (esquema y metadatos del proyecto) y `--demo` añade el fixture de `seed.sql`; sobre una base existente no re-aplica el DDL ni toca los recuerdos |
 | ¿Qué guion de recuperación se mide para M-ACM-03? | determina el contexto de reanudación y la comparabilidad de la métrica | PO | **Decidido (PO, 2026-11-19): guion acotado** por `topic_key` de la tarea y `pref_key` aplicable (protocolos.md §1.4 y §3.6). Resultado: con `session_id` conocido, 1 444 tokens y SUPERADO; en frío, 9 058 tokens y FALLIDO por C-ACM-03; el objetivo de 2 000 tokens queda intacto |
+| ¿El `id` de sesión es UUIDv7 (FR-ACM-02) o el nombre dado? | el requisito exige UUIDv7 y el binario usa el nombre de `--session`/`OPENCODE_SESSION_ID`; requisito y código deben coincidir | PO e ingeniería | **Abierta:** decidir si se ajusta FR-ACM-02 o el código. Las observaciones, preferencias, checkpoints e historial sí usan UUIDv7 |
+| ¿«Una decisión activa por tema» (FR-ACM-04) es una restricción del almacén o una convención? | hoy es convención del proyecto, no una restricción de esquema; el requisito promete más de lo que el almacén garantiza | PO e ingeniería | **Abierta:** decidir si se añade la restricción al almacén o se degrada el requisito a convención |
+| ¿Cómo se informa del corte de `recall` en 1000 resultados (FR-ACM-03 y FR-ACM-07)? | el corte es silencioso y sin cursor: una página puede ocultar resultados sin señalarlo | PO e ingeniería | **Abierta:** decidir entre aviso explícito, cursor o ambos |
 
 ## 15. Plan de validación y revisión
 
@@ -460,7 +463,7 @@ Condiciones que obligan a revisar este PRD: cambio del esquema o de las garantí
 | Una PK textual sin `NOT NULL` admite claves nulas | hecho | SQLite observado sobre base temporal | DESIGN §4.1 y §15 | observado en el entorno de trabajo |
 | Engram usa sesiones, observaciones, `topic_key`, revisión y conflictos | hecho | documentación de Engram | GitHub `docs/ARCHITECTURE.md` | inspiración conceptual; no se clona ni se atribuye la misma implementación |
 | El problema de continuidad existe para agentes en este repositorio | inferencia | `AGENTS.md`, tablero y modelo de trabajo | §4 | sin entrevistas ni analítica; no se mide su magnitud |
-| La memoria acotada reduce el contexto de reanudación | hecho medido | benchmark con 10 240 observaciones y prueba con dos agentes | [evidence-benchmark.md](../scenarios/evidence/evidence-benchmark.md) §8; [evidence-agents.md](../scenarios/evidence/evidence-agents.md) | con `session_id` conocido cumple; en frío falla por el guion sin sesión; M-ACM-05 ratificada por el PO el 2026-11-20 |
+| La memoria acotada reduce el contexto de reanudación | hecho medido histórico (DB-AI) | benchmark con 10 240 observaciones y prueba con dos agentes | [evidence-benchmark.md](../scenarios/evidence/evidence-benchmark.md) §8; [evidence-agents.md](../scenarios/evidence/evidence-agents.md) | con `session_id` conocido cumple; en frío falla por el guion sin sesión; la re-medición de M-ACM-01 a M-ACM-04 sobre el binario Go está pendiente; M-ACM-05 puntuada 5/5 por un evaluador delegado y ratificada por el PO el 2026-11-28 |
 | El CLI `acm` y el bootstrap existen y se ejecutaron | hecho | repositorio | `init.sh`, `go/` y `scenarios/evidence/` | la implementación Python existió y se retiró el 2026-11-27; el binario Go es la única implementación |
 | Una base por proyecto y UUIDv7 | decisión aprobada | PO, encargo tk-18 | §16 | el registro canónico está en el tablero |
 | SQLite directo es la persistencia vigente | decisión aprobada | PO, 2026-11-27 (ADR-001) | §16 | procedencia: decisión tk-86 del tablero de db-ai |
@@ -471,7 +474,7 @@ Condiciones que obligan a revisar este PRD: cambio del esquema o de las garantí
 ### Límites de la verificación
 
 - ACM está implementado en el árbol: `init.sh` y el esquema existen y se ejecutaron, y el binario Go es la única implementación desde el 2026-11-27 (la implementación Python existió, se ejecutó y se retiró). Lo verificado es la convención y el flujo guiado, no el cumplimiento espontáneo de un agente sin el adaptador.
-- M-ACM-01 a M-ACM-04 están medidas sobre un fixture determinista de 10 240 observaciones y M-ACM-05 con dos agentes reales, ratificada como evaluación humana por el PO el 2026-11-20. Veredictos en §7 y §17.
+- M-ACM-01 a M-ACM-04 son líneas base históricas medidas con DB-AI sobre un fixture determinista de 10 240 observaciones; su re-medición sobre el binario Go está pendiente. M-ACM-05 se midió con dos agentes reales: el 5/5 lo puntuó un evaluador delegado y el PO lo ratificó el 2026-11-28. Veredictos en §7 y §17.
 - No se hicieron entrevistas ni observación de usuarios; las personas se sostienen en artefactos del repositorio.
 - `acm --version` informa la versión del módulo y el commit de compilación; sin `ldflags`, `commit` es `dev`.
 - El rendimiento y el consumo de contexto se midieron con 10 000 observaciones y hardware declarado; no son una prueba de producción ni de otros volúmenes, y el conteo de tokens usa la aproximación declarada bytes/4.
@@ -480,13 +483,13 @@ Condiciones que obligan a revisar este PRD: cambio del esquema o de las garantí
 ## 18. Estado de preparación y puerta de calidad
 
 ```text
-Estado de preparación: VIGENTE
-Documento entregado: PRD completo; líneas base medidas y veredictos de M-ACM-01 a M-ACM-05 en §7 y §17; administración y diagnóstico en FR-ACM-11 y FR-ACM-12
+Estado de preparación: VIGENTE con brechas declaradas en §14
+Documento entregado: PRD completo; líneas base históricas y veredictos de M-ACM-01 a M-ACM-05 en §7 y §17; administración y diagnóstico en FR-ACM-11 y FR-ACM-12
 Versión preparada: 0.2.0 con administración AIF y `acm doctor`; la publicación e instalación requieren autorización del PO
 Fuentes inventariadas: §1.1
 Afirmaciones críticas y trazabilidad: §17
-Contradicciones y UNKNOWN: sin UNKNOWN vivos en las métricas; la magnitud del problema de continuidad no se midió con entrevistas
-Decisiones pendientes: ninguna. Resueltas: ratificación humana de M-ACM-05 (2026-11-20) y persistencia SQLite directa sin DB-AI (2026-11-27, ADR-001)
-Validaciones necesarias: producto, diseño, ingeniería, QA y usuarios (§15); M-ACM-05 exige evaluador humano
-Veredicto de la puerta de calidad: VIGENTE; la ratificación humana de M-ACM-05 se registró el 2026-11-20 y la emancipación se aprobó el 2026-11-27 (PO)
+Contradicciones y UNKNOWN: sin UNKNOWN vivos en las métricas; las brechas entre requisito y código se declaran en §14; la magnitud del problema de continuidad no se midió con entrevistas
+Decisiones pendientes: tres brechas de §14 (identificador de sesión en FR-ACM-02, decisión activa por tema en FR-ACM-04 y corte de `recall` en 1000 en FR-ACM-03 y FR-ACM-07) y la re-medición de M-ACM-01 a M-ACM-04 sobre el binario Go. Resueltas: ratificación de M-ACM-05 por el PO (2026-11-28) y persistencia SQLite directa sin DB-AI (2026-11-27, ADR-001)
+Validaciones necesarias: producto, diseño, ingeniería, QA y usuarios (§15); M-ACM-05 ratificada por el PO el 2026-11-28
+Veredicto de la puerta de calidad: VIGENTE con brechas declaradas en §14; el 5/5 de M-ACM-05 lo puntuó un evaluador delegado y el PO lo ratificó el 2026-11-28; la emancipación se aprobó el 2026-11-27 (PO)
 ```
