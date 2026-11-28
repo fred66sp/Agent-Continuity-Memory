@@ -5,14 +5,9 @@ Todos los cambios notables de este proyecto se documentan en este fichero.
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/),
 y este proyecto se adhiere al [Versionado Semántico](https://semver.org/lang/es/).
 
-## [No publicado]
+## [0.2.0] - 2026-11-28
 
-### Preparado para 0.2.0
-
-Sin fecha de publicación: la versión y su instalación quedan sujetas a la
-autorización del PO.
-
-#### Añadido
+### Añadido
 
 - `acm doctor [--json]`: diagnóstico de solo lectura de
   `<ACM_HOME o directorio actual>/.agent-memory/memory.db` con `quick_check`,
@@ -39,13 +34,13 @@ autorización del PO.
   superan los cuatro objetivos: 1 invocación, p95 29,86 ms, 973 tokens y 2
   invocaciones por captura con verificación 10/10.
 
-#### Cambiado
+### Cambiado
 
 - El discovery de AIF 0.2 incluye `inspect`,
   `correct` y `deactivate`.
 - La versión del módulo pasa a `0.2.0`.
 
-#### Corregido
+### Corregido
 
 - Conservar un recuerdo o una preferencia con la sesión ya cerrada deja de
   rebotar con `denied`: la sesión es procedencia y no permiso de escritura. Sin
