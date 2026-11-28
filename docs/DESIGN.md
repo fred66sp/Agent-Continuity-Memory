@@ -117,7 +117,7 @@ Tabla clave/valor de infraestructura, no de conocimiento. `id` es UUIDv7 y `name
 
 Registra la sesión de trabajo de ACM. `id` UUIDv7, `agent_id`, `source`, `goal`, `status`, `started_at`, `ended_at`, `summary` y marcas temporales. La sesión de ACM es una fila de memoria, no una sesión de sistema del CLI. Cada agente escribe en su propia sesión y no modifica la de otro; la recuperación puede leer checkpoints de sesiones anteriores del proyecto, aunque pertenezcan a otro agente, porque la continuidad es del proyecto y la procedencia queda registrada.
 
-La sesión se abre antes de escribir conocimiento y se cierra al terminar. Un cierre escribe `status`, `ended_at` y `summary` con ETag. El CLI limita esos campos al cierre y al `checkpoint`; la inmutabilidad del resto es convención de la skill (§6.3).
+La sesión se abre antes de escribir conocimiento y se cierra al terminar. Un cierre escribe `status`, `ended_at` y `summary` con ETag. El vínculo de un recuerdo con su sesión es procedencia, no permiso: un recuerdo o una preferencia posterior al cierre se vincula a la sesión cerrada, y una sesión inexistente sigue siendo un error. El CLI limita esos campos al cierre y al `checkpoint`; la inmutabilidad del resto es convención de la skill (§6.3).
 
 ### 4.4 `observations`
 
@@ -130,6 +130,7 @@ Es la única superficie de conocimiento general. Incluye descubrimientos, patron
 - Un cambio **solo de `confidence`** actualiza en sitio la fila y añade una fila de historial; no crea copia ni cambia el `content_hash`. Un cambio de contenido sí inserta una copia y marca la anterior `superseded`, como en §17.
 - `duplicate_count` y `last_seen_at` registran repeticiones exactas detectadas; `content_hash` es la clave de deduplicación.
 - `origin_ref` es una referencia opcional a la evidencia (documento, ruta relativa, identificador de tarea). No sustituye a la procedencia estructurada.
+- `session_id` es procedencia, no permiso de escritura: una observación se conserva mientras la sesión exista, esté abierta o cerrada; sin sesión registrada no se crea fila (PRD, escenarios).
 
 `observation_confidence_history` conserva cada cambio de certeza. `agent_id`, `source` y `session_id` describen al **corrector**: como `correct` no abre sesión, `session_id` es nullable y no se inventa. `origin_agent_id`, `origin_source` y `origin_session_id` conservan la procedencia del **recuerdo corregido**. La tabla es aditiva y opcional: una base v1 sin ella sigue operando, `inspect` responde que falta el historial y la corrección solo de `confidence` exige `bash init.sh --migrate`; las demás operaciones no cambian.
 
@@ -139,7 +140,7 @@ Captura el estado de reanudación de una sesión: `goal`, `state`, `next_steps`,
 
 ### 4.6 `preferences`
 
-Preferencias operativas del proyecto por clave: `pref_key`, `value`, `rationale`, procedencia y ciclo de vida. `session_id` puede ser nulo para una preferencia creada por una persona sin sesión. La clave sigue la convención de `topic_key`; por ejemplo `commit/approval`, `tools/no-playwright`, `docs/language`. Las preferencias son del proyecto, no globales ni por agente en esta versión (decidido por el PO en PRD §14, 2026-11-19).
+Preferencias operativas del proyecto por clave: `pref_key`, `value`, `rationale`, procedencia y ciclo de vida. `session_id` puede ser nulo para una preferencia creada por una persona sin sesión y se vincula a una sesión cerrada igual que una observación: el vínculo es procedencia. La clave sigue la convención de `topic_key`; por ejemplo `commit/approval`, `tools/no-playwright`, `docs/language`. Las preferencias son del proyecto, no globales ni por agente en esta versión (decidido por el PO en PRD §14, 2026-11-19).
 
 ### 4.7 Índices
 

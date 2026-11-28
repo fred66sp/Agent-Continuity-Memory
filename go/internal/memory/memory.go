@@ -208,7 +208,9 @@ func requireText(value, name string) (string, error) {
 // consolidating a repeat. It returns created or consolidated.
 func (s *Store) RecordObservation(ctx context.Context, session, kind string,
 	observation Observation) (string, error) {
-	if _, err := s.OpenSession(ctx, session); err != nil {
+	// The session link is provenance, not write permission: an existing
+	// session accepts a record after its close; a missing one is still refused.
+	if _, _, err := s.loadSession(ctx, session); err != nil {
 		return "", err
 	}
 	title, err := requireText(observation.Title, "--title")
@@ -333,7 +335,8 @@ func (s *Store) SetPreference(ctx context.Context, session, key, value,
 	if origin != "human" && origin != "agent" {
 		return "", errorf(codeUsage, "origin debe ser human (dicho por el usuario) o agent")
 	}
-	if _, err := s.OpenSession(ctx, session); err != nil {
+	// As with observations, the session is provenance: closed still links.
+	if _, _, err := s.loadSession(ctx, session); err != nil {
 		return "", err
 	}
 	key, err := requireText(key, "--pref-key")

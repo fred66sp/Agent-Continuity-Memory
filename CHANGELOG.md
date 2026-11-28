@@ -42,6 +42,9 @@ autorización del PO.
 
 #### Corregido
 
+- Conservar un recuerdo o una preferencia con la sesión ya cerrada deja de
+  rebotar con `denied`: la sesión es procedencia y no permiso de escritura. Sin
+  sesión registrada se mantiene el error, como fija el PRD.
 - Re-registrar el contenido exacto de un recuerdo o una preferencia retirados
   devuelve `denied`/`E_CONSTRAINT` en vez de simular una consolidación sin fila
   activa.

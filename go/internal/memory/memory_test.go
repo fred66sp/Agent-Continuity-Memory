@@ -201,6 +201,39 @@ func TestCheckpointSupersessionAndClose(t *testing.T) {
 	}
 }
 
+// The session link is provenance: a record written after the close keeps the
+// session, and a missing session is still refused.
+func TestRecordAfterCloseKeepsClosedSession(t *testing.T) {
+	store := tempStore(t)
+	ctx := context.Background()
+	if _, err := store.Start(ctx, "suite-c", "conservar tras cerrar"); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if _, _, err := store.CloseSession(ctx, "suite-c", "cerrada", "", "", "", ""); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	result, err := store.RecordObservation(ctx, "suite-c", "learning", Observation{
+		Title: "post-cierre", Body: "Se conserva vinculado a la sesión cerrada.",
+	})
+	if err != nil || result != "created" {
+		t.Fatalf("record after close: result=%q err=%v", result, err)
+	}
+	rows := tableRows(t, store, "observations", "session_id=suite-c")
+	if len(rows) != 1 || rows[0].Values()["title"] != "post-cierre" {
+		t.Errorf("observed rows: %v", rows)
+	}
+	if result, err := store.SetPreference(ctx, "suite-c", "docs/cierre", "vincular",
+		"", "agent"); err != nil || result != "created" {
+		t.Errorf("preference after close: result=%q err=%v", result, err)
+	}
+	if _, err := store.RecordObservation(ctx, "sesion-inexistente", "learning", Observation{
+		Title: "x", Body: "y",
+	}); errorCode(t, err) != codeNotFound {
+		t.Errorf("missing session must stay E_NOT_FOUND, got %v", err)
+	}
+}
+
 func TestBatchRollback(t *testing.T) {
 	store := tempStore(t)
 	ctx := context.Background()

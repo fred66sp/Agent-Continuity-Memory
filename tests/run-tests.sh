@@ -216,16 +216,20 @@ else
   ko "acm aif executed crea y consolida sin duplicar la fila" "rc1=$rc rc2=$rc2 filas=$obs salida1: $out salida2: $out2"
 fi
 
-# Caso 12: close cierra con checkpoint y después denied sobre la sesión cerrada.
+# Caso 12: close cierra con checkpoint; después un recuerdo se conserva
+# vinculado a la sesión cerrada (la sesión es procedencia, no permiso).
 out=$(printf '%s' '{"aif":"0.2","operation":"close","input":{"summary":"Suite Go cerrada"}}' | "$acm_bin" aif 2>&1); rc=$?
 status=$(sqlite3 "$db" "SELECT status FROM sessions WHERE id='suite-go';")
 out2=$(printf '%s' '{"aif":"0.2","operation":"learning","input":{"title":"T","body":"B"}}' | "$acm_bin" aif 2>&1); rc2=$?
+link=$(sqlite3 "$db" "SELECT session_id FROM observations WHERE title='T';")
 if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -Fq '"result":"executed"' \
   && [ "$status" = "closed" ] \
-  && [ "$rc2" -eq 4 ] && printf '%s' "$out2" | grep -Fq '"result":"denied"'; then
-  ok "acm aif close cierra y denied sale 4 sobre la sesión cerrada"
+  && [ "$rc2" -eq 0 ] && printf '%s' "$out2" | grep -Fq '"result":"executed"' \
+  && printf '%s' "$out2" | grep -Fq '"result":"created"' \
+  && [ "$link" = "suite-go" ]; then
+  ok "acm aif conserva tras close vinculado a la sesión cerrada"
 else
-  ko "acm aif close cierra y denied sale 4 sobre la sesión cerrada" "rc1=$rc estado=$status rc2=$rc2 salida1: $out salida2: $out2"
+  ko "acm aif conserva tras close vinculado a la sesión cerrada" "rc1=$rc estado=$status rc2=$rc2 vínculo=$link salida1: $out salida2: $out2"
 fi
 
 # Caso 13: paridad multi-escritor del wiring de rationale (review tk-84, F1).
