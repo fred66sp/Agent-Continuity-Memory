@@ -87,8 +87,9 @@ retira sobre ellas, nunca se escribe la lista nueva de memoria. Al crear se usa
 `tasks-ai create --tags "a,b,c"`, que deja la tarea con esa lista desde el primer
 momento.
 
-1. La tarea lleva **su tipo** desde que se crea —con `--tags` en la creación, o después
-   con `update`—, y no cambia salvo que el trabajo cambie de naturaleza.
+1. La tarea lleva **su tipo** desde que se crea —con `--tags`; si la creación nace sin
+   etiqueta, `update` repara el descuido y no la deja viviendo sin tipo—, y no cambia
+   salvo que el trabajo cambie de naturaleza.
 2. Los **estructurales** los pone quien crea la tarea y, cuando su forma cambia, se
    ponen y se retiran a mano: el producto no los ajusta solo.
 3. Los **ámbitos** se añaden cuando la tarea apunta a una parte concreta del producto y
@@ -108,7 +109,8 @@ El catálogo no crece sin criterio ni se conserva sin uso:
    duplicado.
 3. **Una etiqueta sin asignaciones se borra** (`tasks-ai tag delete`): el catálogo no es
    un archivo histórico, es el vocabulario vivo del tablero. Borrarla retira sus
-   asignaciones y avisa de las tareas que la usaban.
+   asignaciones y avisa de las tareas que la usaban, salvo las reservadas —`epic`,
+   `task` y `ODD`—, que se conservan aunque estén sin uso porque no se crean de nuevo.
 4. **Renombrar** (`tasks-ai tag edit`) cambia el nombre que muestran las tareas sin
    tocar su fila guardada; se usa para corregir nombres, no para cambiar de clase.
 5. **El tipo no se improvisa**: si ninguna etiqueta de tipo encaja con un trabajo, el

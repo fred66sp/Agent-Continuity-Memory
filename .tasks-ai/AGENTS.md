@@ -15,7 +15,10 @@ Este proyecto guarda sus tareas con el gestor local que vive en esta carpeta.
 
 La única superficie de interacción del agente es el subcomando `tasks-ai aif`: lee una
 petición JSON por la entrada estándar, escribe exactamente una respuesta JSON por la
-salida estándar y deja los diagnósticos en la salida de error. El código de salida sale
+salida estándar y deja los diagnósticos en la salida de error. Es la superficie de las
+tareas del tablero: lo que su vocabulario no sirve —las decisiones con `adr`, las
+etiquetas con `tasks-ai tag`— se ejecuta por la CLI convencional, no por AIF. El código
+de salida sale
 del campo `result` de la respuesta: 0 ejecutada o descubrimiento, 2 `input_needed` o
 `invalid`, 3 `unknown_operation`, `unsupported_version` o `malformed_request`, 4 `denied`
 y 1 `failed`.
@@ -24,9 +27,10 @@ y 1 `failed`.
 echo '{"aif":"0.2"}' | tasks-ai aif    # descubrimiento
 ```
 
-- Cuando no sepas qué pedir, manda una petición sin `operation` conocida: el producto
-  responde con `discovery` y el vocabulario. No memorices ni reproduzcas esa lista
-  después; el producto es autodescriptivo.
+- Cuando no sepas qué pedir, manda una petición sin `operation` —el campo se omite; un
+  nombre desconocido solo devuelve `unknown_operation`—: el producto responde con
+  `discovery` y el vocabulario. No memorices ni reproduzcas esa lista después; el
+  producto es autodescriptivo.
 - Para recuperar el trabajo del proyecto, pide el tablero con `tasks_board`.
 - Una respuesta reparable —`invalid` o `input_needed`— se corrige con el campo que marca
   el error y se reenvía la petición completa.
