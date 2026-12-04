@@ -225,7 +225,7 @@ Las líneas base de M-ACM-01 a M-ACM-04 proceden de una medición histórica sob
 - Dado una memoria inicializada, cuando un agente inicia trabajo, entonces existe una fila de sesión cuyo identificador es el nombre dado por `--session` o `OPENCODE_SESSION_ID` (patrón `[A-Za-z0-9._-]{1,128}`), con agente, objetivo, inicio y estado abierto. UUIDv7 identifica observaciones, preferencias, checkpoints e historial de certeza, no la sesión.
 - Dado una sesión abierta, cuando se escribe una observación o un checkpoint, entonces la fila referencia esa sesión y la clave foránea lo exige.
 - Dado una sesión terminada, cuando se cierra, entonces el estado pasa a cerrado con fin y resumen; una sesión posterior puede recuperarla.
-- Dado una escritura de observación o checkpoint sin sesión registrada, cuando se intenta, entonces devuelve error de restricción y no crea la fila huérfana.
+- Dado una escritura de observación o checkpoint sin sesión registrada, cuando se intenta, entonces no se crea la fila huérfana y el error observable es `E_NOT_FOUND`, que pide abrir la sesión con `acm start` antes de repetir.
 
 **Trazabilidad:** E-ACM-02, O-ACM-02; persona agente; DESIGN §4.3 y §8.1, D-ACM-06 y D-ACM-12.
 
@@ -264,7 +264,7 @@ Las líneas base de M-ACM-01 a M-ACM-04 proceden de una medición histórica sob
 
 - Dado una sesión interrumpida con checkpoint, cuando otra sesión reanuda, entonces recupera objetivo, estado, próximos pasos y ficheros sin leer la conversación.
 - Dado un nuevo checkpoint en la misma sesión, cuando se consolida, entonces el anterior queda sustituido y solo uno queda activo.
-- Dado un checkpoint sin próximos pasos, cuando se intenta insertar, entonces devuelve error de restricción.
+- Dado un checkpoint sin próximos pasos, cuando se intenta insertar, entonces la petición se rechaza sin escribir nada: el campo `next_steps` es obligatorio en el formulario; en el cierre, su omisión toma el valor por defecto «ninguno», y la fila nunca guarda una cadena vacía.
 
 **Trazabilidad:** E-ACM-02, O-ACM-02; persona agente; DESIGN §4.5 y §8.4, D-ACM-06 y D-ACM-10.
 
@@ -328,7 +328,7 @@ Las líneas base de M-ACM-01 a M-ACM-04 proceden de una medición histórica sob
 
 - Dado una fila activa, cuando se inspecciona, entonces contiene agente, fuente, creación y actualización; en observaciones y checkpoints la sesión existe y la clave foránea lo exige.
 - Dado una decisión sustituida, cuando se inspecciona, entonces la referencia de sustitución apunta a la fila vigente.
-- Dado una observación con sesión inexistente, cuando se intenta insertar, entonces devuelve error de restricción.
+- Dado una observación con sesión inexistente, cuando se intenta insertar, entonces la inserción se rechaza con `E_NOT_FOUND` sin crear la fila huérfana.
 - Dado una preferencia humana sin sesión, cuando se inserta, entonces la procedencia humana y la sesión nula son explícitas.
 
 **Trazabilidad:** E-ACM-06, O-ACM-03 y O-ACM-05; personas agente y PO; DESIGN §4.1 y §5, D-ACM-06 y D-ACM-12.

@@ -337,7 +337,7 @@ Campos por tabla:
 | `checkpoints` | `goal`, `state`, `next_steps`, `files`, `open_questions` |
 | `preferences` | `pref_key`, `value`, `rationale` |
 
-`meta` y `sessions` no usan hash: sus filas se identifican por UUID y no se deduplican por contenido. Un cambio de contenido en una fila existente debe actualizar `content_hash` en la misma operación de `write`; si no, la garantía de unicidad deja de representar el contenido.
+`meta` y `sessions` no usan hash ni se deduplican por contenido: `meta` identifica sus filas por un UUID que calcula quien escribe, y `sessions` por el nombre dado por `--session` o `OPENCODE_SESSION_ID` (§8.1). Un cambio de contenido en una fila existente debe actualizar `content_hash` en la misma operación de `write`; si no, la garantía de unicidad deja de representar el contenido.
 
 ### 5.3 Deduplicación exacta y duplicados semánticos
 
@@ -403,7 +403,7 @@ El almacén no distingue “escribir solo al abrir y al cerrar”. El CLI aplica
 | Buscar texto | `recall` de la operación AIF | casefold y términos; sin ranking | usar términos distintivos |
 | Insertar una fila | `touch` | INSERT sin precondición | calcular `id` y `content_hash` antes |
 | Actualizar estado o metadatos | `write` con `if_match` | UPDATE con ETag | no cambiar PK ni procedencia; actualizar hash si cambia contenido |
-| Varias filas en una transacción | `batch` | una transacción, rollback total | insertar antes de sustituir; no encadenar |
+| Varias filas en una transacción | `batch` | una transacción, rollback total | ordenar el lote según la garantía de su tabla (§5.4): decisiones, sustituir antes; checkpoints y preferencias, insertar antes; no encadenar |
 | Eliminar | no existe | — | usar estado `obsolete` |
 | Renombrar | no existe | — | los UUID son estables |
 | Copiar | no existe | — | una repetición se deduplica o se captura como nueva |
@@ -567,7 +567,7 @@ Los topes son convenciones de la skill; el esquema no los impone. No hay proyecc
 | Resultado de commit incierto | `E_COMMIT_UNKNOWN` no dice si el commit se aplicó | leer por `id` o buscar por `content_hash`; si el cambio está, verificar; si no, reintentar con el ETag vigente |
 | Contención | `E_BUSY` | reducir alcance; un reintento tras observar; no subir el plazo a ciegas. `E_TIMEOUT` figura en el mapeo de salida pero no se emite |
 | Dos agentes en la misma fila | el ETag serializa la escritura | el segundo recibe conflicto; no hay actualización perdida |
-| Dos primeras capturas del mismo tema | no hay restricción única parcial | verificar después; si hay dos activas, marcar `needs_review` y reconciliar |
+| Dos primeras capturas del mismo tema en checkpoints y preferencias | esas tablas no tienen índice único parcial; en decisiones el índice `ux_observations_active_decision` cierra la carrera (§5.4) | verificar después; si hay dos activas, marcar `needs_review` y reconciliar |
 | Sesión del sistema frente a sesión de ACM | son cosas distintas | usar la tabla `sessions`; la identidad de la sesión sale de `--session` o `OPENCODE_SESSION_ID` |
 
 `E_COMMIT_UNKNOWN` se reconcilia siempre leyendo. Con un `touch`, el `id` UUIDv7 lo conoce el productor: se lee la fila; si existe, el commit se aplicó. Si no existe, se reintenta con el mismo `id` tras confirmar la ausencia, o se informa la incertidumbre si la lectura no es concluyente. No se reintenta a ciegas.
